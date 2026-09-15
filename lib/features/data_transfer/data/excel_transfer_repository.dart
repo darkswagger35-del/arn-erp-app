@@ -104,10 +104,10 @@ class ExcelTransferRepository {
       final phone = normalizePhone(c['phone']?.toString() ?? '');
       if (id.isEmpty) continue;
       if (phone.isNotEmpty) customerByPhone[phone] = id;
-      customerByFallback[_customerKey(
-        c['full_name']?.toString() ?? '',
-        c['address']?.toString() ?? '',
-      )] = id;
+      final fallbackKey = _customerKey(c['full_name']?.toString() ?? '');
+      if (phone.isEmpty && fallbackKey.isNotEmpty) {
+        customerByFallback[fallbackKey] = id;
+      }
     }
 
     final existingRows = await _client
@@ -166,9 +166,15 @@ class ExcelTransferRepository {
         }
 
         final phone = normalizePhone(row.phone);
-        final fallbackKey = _customerKey(row.fullName, row.address);
-        var customerId = phone.isNotEmpty ? customerByPhone[phone] : null;
-        customerId ??= customerByFallback[fallbackKey];
+        final fallbackKey = _customerKey(row.fullName);
+
+        // MOTUS eşleştirme kuralı:
+        // 1) Telefon varsa SADECE telefonla eşleştir.
+        //    Aynı ad + farklı telefon = farklı müşteri.
+        // 2) Telefon yoksa Ad Soyad ile eşleştir.
+        var customerId = phone.isNotEmpty
+            ? customerByPhone[phone]
+            : customerByFallback[fallbackKey];
 
         if (customerId == null) {
           final created = await _client
@@ -191,8 +197,11 @@ class ExcelTransferRepository {
               .select('id')
               .single();
           customerId = created['id'].toString();
-          if (phone.isNotEmpty) customerByPhone[phone] = customerId;
-          customerByFallback[fallbackKey] = customerId;
+          if (phone.isNotEmpty) {
+            customerByPhone[phone] = customerId;
+          } else if (fallbackKey.isNotEmpty) {
+            customerByFallback[fallbackKey] = customerId;
+          }
         }
 
         final signature = _saleSignature(
@@ -298,8 +307,7 @@ class ExcelTransferRepository {
       .replaceAll('ç', 'c')
       .replaceAll(RegExp(r'\s+'), ' ');
 
-  static String _customerKey(String name, String address) =>
-      '${_normalize(name)}|${_normalize(address)}';
+  static String _customerKey(String name) => _normalize(name);
 
   static String? _nullable(String value) =>
       value.trim().isEmpty ? null : value.trim();

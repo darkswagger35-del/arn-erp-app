@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -444,6 +444,13 @@ class _ManagementSidebar extends ConsumerWidget {
                 children: role == AppRole.manager || role == AppRole.admin
                     ? [
                         _sideTile(context, _SideItem(Icons.dashboard_outlined, 'Ana Panel', dashboardRoute), accentColor: accentColor, accentIconColor: accentIconColor),
+                        if (role == AppRole.admin)
+                          _sideTile(
+                            context,
+                            const _SideItem(Icons.apartment_rounded, 'MOTUS Firmaları', '/manager/platform-companies'),
+                            accentColor: accentColor,
+                            accentIconColor: accentIconColor,
+                          ),
                         _sideTile(context, _SideItem(Icons.people_alt_outlined, 'Müşteriler', '$prefix/customers'), accentColor: accentColor, accentIconColor: accentIconColor),
                         const SizedBox(height: 4),
                         ...managerGroups.map((group) => _groupTile(context, group, accentColor: accentColor, accentIconColor: accentIconColor)),
@@ -575,3 +582,4 @@ class _SideItem {
   final String label;
   final String route;
 }
+

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:excel/excel.dart' hide Border;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -208,7 +209,20 @@ class _ExcelTransferScreenState extends ConsumerState<ExcelTransferScreen> {
     }
 
     await _run(() async {
-      final excel = Excel.decodeBytes(bytes);
+      final safeBytes = _repairXlsxStyles(bytes);
+      Excel excel;
+      try {
+        excel = Excel.decodeBytes(safeBytes);
+      } catch (e) {
+        final message = e.toString();
+        if (message.contains('Damaged Excel file: styles')) {
+          throw StateError(
+            'Excel biçimlendirme bölümü okunamadı. Dosyayı Excel’de açıp '
+            'Farklı Kaydet > Excel Çalışma Kitabı (.xlsx) olarak kaydedip tekrar deneyin.',
+          );
+        }
+        rethrow;
+      }
       final parsed = _parseImportRows(excel);
       if (parsed.rows.isEmpty) {
         throw StateError(parsed.errors.isEmpty
@@ -258,6 +272,44 @@ class _ExcelTransferScreenState extends ConsumerState<ExcelTransferScreen> {
       );
       _setStatus('${result.imported} kayıt başarıyla içeri aktarıldı.');
     });
+  }
+
+  Uint8List _repairXlsxStyles(Uint8List bytes) {
+    try {
+      final input = ZipDecoder().decodeBytes(bytes, verify: true);
+      final output = Archive();
+
+      for (final file in input.files) {
+        if (!file.isFile) {
+          output.addFile(ArchiveFile(file.name, 0, <int>[]));
+          continue;
+        }
+
+        var content = List<int>.from(file.content as List<int>);
+        if (file.name == 'xl/styles.xml') {
+          var xml = String.fromCharCodes(content);
+
+          // Some valid XLSX writers (including OpenXML generators) emit the
+          // spreadsheet namespace with an x: prefix. excel 4.x can reject
+          // these files as "Damaged Excel file: styles". Normalize only the
+          // style XML namespace; cell values and workbook data are untouched.
+          xml = xml
+              .replaceAll('xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"',
+                  'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"')
+              .replaceAll('<x:', '<')
+              .replaceAll('</x:', '</');
+          content = xml.codeUnits;
+        }
+        output.addFile(ArchiveFile(file.name, content.length, content));
+      }
+
+      final encoded = ZipEncoder().encode(output);
+      return encoded == null ? bytes : Uint8List.fromList(encoded);
+    } catch (_) {
+      // If repair is not needed/possible, keep the original file so the
+      // normal decoder can still handle standard Excel files.
+      return bytes;
+    }
   }
 
   _ParsedImport _parseImportRows(Excel excel) {

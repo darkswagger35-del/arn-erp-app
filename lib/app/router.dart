@@ -6,6 +6,8 @@ import '../core/auth/app_role.dart';
 import '../core/auth/auth_provider.dart';
 import '../core/auth/auth_state.dart';
 import '../features/auth/presentation/login_screen.dart';
+import '../features/platform_admin/presentation/platform_companies_screen.dart';
+import '../features/platform_admin/presentation/set_password_screen.dart';
 import '../features/customers/presentation/screens/customer_detail_screen.dart';
 import '../features/customers/presentation/screens/customer_form_screen.dart';
 import '../features/customers/presentation/screens/customer_list_screen.dart';
@@ -103,6 +105,10 @@ String? resolveRouteRedirect({
   required bool isAuthenticated,
   required bool isLoginRoute,
 }) {
+  if (_matchesRoute(matchedLocation, '/set-password')) {
+    return null;
+  }
+
   if (_matchesRoute(matchedLocation, '/portal')) {
     return null;
   }
@@ -219,6 +225,13 @@ String? resolveRouteRedirect({
             currentRole != AppRole.admin) {
           return _fallbackRouteForRole(currentRole);
         }
+      } else if (_matchesRoute(
+        matchedLocation,
+        '/manager/platform-companies',
+      )) {
+        if (currentRole != AppRole.admin) {
+          return _fallbackRouteForRole(currentRole);
+        }
       } else if (_matchesRoute(matchedLocation, '/manager/customers')) {
         if (currentRole != AppRole.manager && currentRole != AppRole.admin) {
           return _fallbackRouteForRole(currentRole);
@@ -302,6 +315,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     },
     routes: [
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
+      GoRoute(path: '/set-password', builder: (context, state) => const SetPasswordScreen()),
       GoRoute(
         path: '/notifications',
         builder: (context, state) => const NotificationCenterScreen(),
@@ -325,6 +339,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/manager/settings',
         builder: (context, state) => const SettingsScreen(),
+      ),
+      GoRoute(
+        path: '/manager/platform-companies',
+        builder: (context, state) => const PlatformCompaniesScreen(),
       ),
       GoRoute(
         path: '/manager/service-form-designer',
@@ -563,3 +581,4 @@ final routerProvider = Provider<GoRouter>((ref) {
     ],
   );
 });
+
