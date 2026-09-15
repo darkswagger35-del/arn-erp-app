@@ -192,6 +192,21 @@ class CustomerMaintenanceRecord {
   }
 }
 
+
+class HistoricalTransactionInput {
+  const HistoricalTransactionInput({
+    required this.date,
+    required this.description,
+    required this.quantity,
+    required this.amount,
+  });
+
+  final DateTime date;
+  final String description;
+  final double quantity;
+  final double amount;
+}
+
 class MaintenanceRepository {
   MaintenanceRepository(this._client);
 
@@ -241,6 +256,70 @@ class MaintenanceRepository {
       'technician_name': list.first['technician_name']?.toString(),
     };
   }
+
+  Future<String> createSimpleHistoricalCustomer({
+    required String firstName,
+    required String lastName,
+    required String phone,
+    required String email,
+    required String city,
+    required String district,
+    required String neighborhood,
+    required String address,
+    required String customerNote,
+    required List<HistoricalTransactionInput> transactions,
+  }) async {
+    if (transactions.isEmpty) throw StateError('En az bir işlem ekleyin.');
+    final companyId = await _companyId();
+    final userId = _client.auth.currentUser?.id;
+    final sorted = [...transactions]..sort((a, b) => a.date.compareTo(b.date));
+    final customer = await _client.from('customers').insert({
+      'company_id': companyId,
+      'customer_type': 'individual',
+      'full_name': '${firstName.trim()} ${lastName.trim()}'.trim(),
+      'phone': phone.trim(),
+      'email': email.trim().isEmpty ? null : email.trim(),
+      'city': city.trim().isEmpty ? null : city.trim(),
+      'district': district.trim().isEmpty ? null : district.trim(),
+      'neighborhood': neighborhood.trim().isEmpty ? null : neighborhood.trim(),
+      'address': address.trim().isEmpty ? null : address.trim(),
+      'notes': customerNote.trim().isEmpty ? null : customerNote.trim(),
+      'is_active': true,
+      'registration_date': sorted.first.date.toIso8601String(),
+      'created_by': userId,
+      'updated_by': userId,
+    }).select('id').single();
+    final customerId = customer['id'].toString();
+    final batchId = 'manual-${DateTime.now().microsecondsSinceEpoch}-$customerId';
+    for (var i = 0; i < sorted.length; i++) {
+      final tx = sorted[i];
+      final date = tx.date.toIso8601String().split('T').first;
+      final sourceRow = i + 1;
+      await _client.from('customer_maintenance_records').insert({
+        'company_id': companyId,
+        'customer_id': customerId,
+        'performed_at': date,
+        'product_name': tx.description.trim(),
+        'import_batch_id': batchId,
+        'import_source_row': sourceRow,
+        'created_by': userId,
+      });
+      await _client.from('historical_customer_sales').insert({
+        'company_id': companyId,
+        'customer_id': customerId,
+        'product_name': tx.description.trim(),
+        'quantity': tx.quantity,
+        'amount': tx.amount,
+        'payment_status': 'paid',
+        'transaction_date': date,
+        'import_batch_id': batchId,
+        'import_source_row': sourceRow,
+        'created_by': userId,
+      });
+    }
+    return customerId;
+  }
+
   Future<String> createHistoricalCustomerV17({
     required String fullName,
     required String phone,

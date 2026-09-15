@@ -11,83 +11,76 @@ import '../data/maintenance_repository.dart';
 class HistoricalCustomerScreen extends ConsumerStatefulWidget {
   const HistoricalCustomerScreen({required this.role, super.key});
   final AppRole role;
+
   @override
   ConsumerState<HistoricalCustomerScreen> createState() => _HistoricalCustomerScreenState();
 }
 
 class _HistoricalCustomerScreenState extends ConsumerState<HistoricalCustomerScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _name = TextEditingController();
+  final _firstName = TextEditingController();
+  final _lastName = TextEditingController();
   final _phone = TextEditingController();
+  final _email = TextEditingController();
   final _city = TextEditingController();
   final _district = TextEditingController();
+  final _neighborhood = TextEditingController();
   final _address = TextEditingController();
-  final _quantity = TextEditingController(text: '1');
-  final _amount = TextEditingController(text: '0');
-  DateTime _recordDate = DateTime.now();
-  DateTime? _dueDate;
-  List<MaintenanceProduct> _products = const [];
-  List<MaintenanceUser> _staff = const [];
-  String? _productId;
-  String? _secretaryId;
-  String? _technicianId;
-  String _paymentStatus = 'paid';
-  bool _loading = true;
+  final _customerNote = TextEditingController();
+  final List<_OldTransactionRow> _transactions = <_OldTransactionRow>[_OldTransactionRow()];
   bool _saving = false;
 
   MaintenanceRepository get _repo => MaintenanceRepository(ref.read(supabaseClientProvider));
 
   @override
-  void initState() { super.initState(); WidgetsBinding.instance.addPostFrameCallback((_) => _load()); }
-  @override
-  void dispose() { for (final c in [_name,_phone,_city,_district,_address,_quantity,_amount]) { c.dispose(); } super.dispose(); }
-
-  Future<void> _load() async {
-    try {
-      final results = await Future.wait([_repo.getProducts(), _repo.getHistoricalStaff()]);
-      final products = results[0] as List<MaintenanceProduct>;
-      final staff = results[1] as List<MaintenanceUser>;
-      if (!mounted) return;
-      setState(() {
-        _products = products;
-        _staff = staff;
-        _productId = products.isEmpty ? null : products.first.id;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ürünler yüklenemedi: $e')));
+  void dispose() {
+    for (final c in [_firstName, _lastName, _phone, _email, _city, _district, _neighborhood, _address, _customerNote]) {
+      c.dispose();
     }
+    for (final row in _transactions) { row.dispose(); }
+    super.dispose();
   }
 
-  Future<DateTime?> _pick(DateTime initial) => showDatePicker(
-    context: context, initialDate: initial, firstDate: DateTime(2000), lastDate: DateTime(2100),
-    locale: const Locale('tr', 'TR'),
-  );
+  String? _required(String? value) => value == null || value.trim().isEmpty ? 'Zorunlu alan' : null;
+
+  void _addTransaction() => setState(() => _transactions.add(_OldTransactionRow()));
+
+  void _removeTransaction(int index) {
+    if (_transactions.length == 1) return;
+    final row = _transactions.removeAt(index);
+    row.dispose();
+    setState(() {});
+  }
 
   Future<void> _save() async {
-    if (!(_formKey.currentState?.validate() ?? false) || _productId == null) return;
-    if (_paymentStatus == 'debt' && _dueDate == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Borçlu müşteri için ödeme tarihi seçin.')));
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (_transactions.any((row) => row.date == null)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Her işlem için tarih seçin.')));
       return;
     }
-    final product = _products.firstWhere((p) => p.id == _productId);
     setState(() => _saving = true);
     try {
-      final customerId = await _repo.createHistoricalCustomerV17(
-        fullName: _name.text, phone: _phone.text, city: _city.text, district: _district.text,
-        address: _address.text, recordDate: _recordDate, productId: product.id,
-        quantity: double.parse(_quantity.text.replaceAll(',', '.')),
-        amount: double.parse(_amount.text.replaceAll(',', '.')),
-        paymentStatus: _paymentStatus, paymentDueDate: _dueDate,
-        maintenanceMonths: product.maintenanceMonths,
-        secretaryId: _secretaryId,
-        technicianId: _technicianId,
+      final customerId = await _repo.createSimpleHistoricalCustomer(
+        firstName: _firstName.text,
+        lastName: _lastName.text,
+        phone: _phone.text,
+        email: _email.text,
+        city: _city.text,
+        district: _district.text,
+        neighborhood: _neighborhood.text,
+        address: _address.text,
+        customerNote: _customerNote.text,
+        transactions: _transactions.map((row) => HistoricalTransactionInput(
+          date: row.date!,
+          description: row.description.text,
+          quantity: double.tryParse(row.quantity.text.replaceAll(',', '.')) ?? 1,
+          amount: double.tryParse(row.amount.text.replaceAll('.', '').replaceAll(',', '.')) ?? 0,
+        )).toList(growable: false),
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Eski müşteri, ürün ve bakım kaydı oluşturuldu.')));
-      context.go('${widget.role == AppRole.secretary ? '/secretary' : '/manager'}/customers/$customerId');
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Müşteri ve işlem geçmişi kaydedildi.')));
+      final prefix = widget.role == AppRole.secretary ? '/secretary' : '/manager';
+      context.go('$prefix/customers/$customerId');
     } catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);
@@ -95,72 +88,157 @@ class _HistoricalCustomerScreenState extends ConsumerState<HistoricalCustomerScr
     }
   }
 
-  String? _required(String? v) => v == null || v.trim().isEmpty ? 'Zorunlu alan' : null;
-  String? _positive(String? v) => (double.tryParse((v ?? '').replaceAll(',', '.')) ?? 0) <= 0 ? '0’dan büyük girin' : null;
-
   @override
   Widget build(BuildContext context) {
-    final f = DateFormat('dd.MM.yyyy', 'tr_TR');
     return ManagementShell(
       role: widget.role,
-      title: 'Geçmiş Müşteri Kaydı',
-      subtitle: 'Unutulan eski müşteri ve işlemleri gerçek işlem tarihiyle sisteme ekleyin.',
-      child: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : Form(
-              key: _formKey,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1180),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Container(
-                        padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF33266E), Color(0xFF6F4ED6)]), borderRadius: BorderRadius.circular(18)),
-                        child: const Row(children: [CircleAvatar(radius: 27, backgroundColor: Colors.white24, child: Icon(Icons.history_rounded, color: Colors.white, size: 28)), SizedBox(width: 16), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('Eski işi bugünkü tarihe değil, gerçek tarihine kaydedin', style: TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w900)), SizedBox(height: 4), Text('Bu kayıt güncel servis kuyruğuna düşmez; müşteri geçmişi ve raporlar seçtiğiniz tarihe göre oluşur.', style: TextStyle(color: Colors.white70))]))]),
-                      ),
-                      const SizedBox(height: 18),
-                      _HistorySection(icon: Icons.person_outline, title: 'Müşteri Bilgileri', child: Column(children: [
-                        Row(children: [Expanded(child: TextFormField(controller: _name, decoration: const InputDecoration(labelText: 'Ad Soyad *', prefixIcon: Icon(Icons.person_outline)), validator: _required)), const SizedBox(width: 12), Expanded(child: TextFormField(controller: _phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Telefon *', prefixIcon: Icon(Icons.phone_outlined)), validator: _required))]),
-                        const SizedBox(height: 12),
-                        Row(children: [Expanded(child: TextFormField(controller: _city, decoration: const InputDecoration(labelText: 'İl *'), validator: _required)), const SizedBox(width: 12), Expanded(child: TextFormField(controller: _district, decoration: const InputDecoration(labelText: 'İlçe *'), validator: _required))]),
-                        const SizedBox(height: 12),
-                        TextFormField(controller: _address, minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'Açık Adres *', prefixIcon: Icon(Icons.home_outlined), alignLabelWithHint: true), validator: _required),
-                      ])),
-                      const SizedBox(height: 16),
-                      _HistorySection(icon: Icons.build_circle_outlined, title: 'Geçmiş İşlem Bilgileri', child: Column(children: [
-                        InkWell(onTap: () async { final d = await _pick(_recordDate); if (d != null) setState(() => _recordDate = d); }, borderRadius: BorderRadius.circular(12), child: InputDecorator(decoration: const InputDecoration(labelText: 'Kayıt / İşlem Tarihi *', prefixIcon: Icon(Icons.calendar_month_outlined)), child: Text(f.format(_recordDate), style: const TextStyle(fontWeight: FontWeight.w800)))),
-                        const SizedBox(height: 12),
-                        DropdownButtonFormField<String>(value: _productId, decoration: const InputDecoration(labelText: 'Ürün / Yapılan İşlem *', prefixIcon: Icon(Icons.inventory_2_outlined)), items: _products.map((p) => DropdownMenuItem(value: p.id, child: Text('${p.name} • ${p.maintenanceMonths == 0 ? 'bakım takibi yok' : '${p.maintenanceMonths} ay'}'))).toList(), onChanged: (v) => setState(() => _productId = v), validator: (v) => v == null ? 'Ürün seçin' : null),
-                        const SizedBox(height: 12),
-                        Row(children: [Expanded(child: DropdownButtonFormField<String>(value: _secretaryId, decoration: const InputDecoration(labelText: 'Kaydı Açan Sekreter', prefixIcon: Icon(Icons.support_agent_outlined)), items: _staff.where((u) => u.role == 'secretary').map((u) => DropdownMenuItem(value: u.id, child: Text(u.fullName))).toList(), onChanged: (v) => setState(() => _secretaryId = v))), const SizedBox(width: 12), Expanded(child: DropdownButtonFormField<String>(value: _technicianId, decoration: const InputDecoration(labelText: 'Geçmişte Giden Teknisyen', prefixIcon: Icon(Icons.engineering_outlined)), items: _staff.where((u) => u.role == 'technician').map((u) => DropdownMenuItem(value: u.id, child: Text(u.fullName))).toList(), onChanged: (v) => setState(() => _technicianId = v)))]),
-                      ])),
-                      const SizedBox(height: 16),
-                      _HistorySection(icon: Icons.payments_outlined, title: 'Adet ve Ödeme', child: Column(children: [
-                        Row(children: [Expanded(child: TextFormField(controller: _quantity, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Adet *', prefixIcon: Icon(Icons.numbers_rounded)), validator: _positive)), const SizedBox(width: 12), Expanded(child: TextFormField(controller: _amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Toplam Tutar (₺)', prefixIcon: Icon(Icons.currency_lira_rounded))))]),
-                        const SizedBox(height: 12),
-                        DropdownButtonFormField<String>(value: _paymentStatus, decoration: const InputDecoration(labelText: 'Ödeme Durumu', prefixIcon: Icon(Icons.account_balance_wallet_outlined)), items: const [DropdownMenuItem(value: 'paid', child: Text('Ödendi')), DropdownMenuItem(value: 'debt', child: Text('Borçlu'))], onChanged: (v) => setState(() => _paymentStatus = v ?? 'paid')),
-                        if (_paymentStatus == 'debt') ...[const SizedBox(height: 12), OutlinedButton.icon(onPressed: () async { final d = await _pick(_dueDate ?? DateTime.now()); if (d != null) setState(() => _dueDate = d); }, icon: const Icon(Icons.event), label: Text(_dueDate == null ? 'Ödeme tarihi seç' : 'Ödeme tarihi: ${f.format(_dueDate!)}'))],
-                      ])),
-                      const SizedBox(height: 18),
-                      Align(alignment: Alignment.centerRight, child: FilledButton.icon(onPressed: _saving ? null : _save, icon: _saving ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.save_outlined), label: Text(_saving ? 'Kaydediliyor...' : 'Geçmiş Kaydı Oluştur'))),
+      title: 'Eski Müşteri Kaydı',
+      subtitle: 'Müşteri bilgilerini ve eski işlem satırlarını tek ekrandan kaydedin.',
+      child: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1180),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                _Section(
+                  title: 'Müşteri Bilgileri',
+                  child: Column(children: [
+                    Row(children: [
+                      Expanded(child: TextFormField(controller: _firstName, decoration: const InputDecoration(labelText: 'Ad *'), validator: _required)),
+                      const SizedBox(width: 12),
+                      Expanded(child: TextFormField(controller: _lastName, decoration: const InputDecoration(labelText: 'Soyad *'), validator: _required)),
                     ]),
+                    const SizedBox(height: 12),
+                    Row(children: [
+                      Expanded(child: TextFormField(controller: _phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Telefon *'), validator: _required)),
+                      const SizedBox(width: 12),
+                      Expanded(child: TextFormField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'E-posta'))),
+                    ]),
+                    const SizedBox(height: 12),
+                    Row(children: [
+                      Expanded(child: TextFormField(controller: _city, decoration: const InputDecoration(labelText: 'İl'))),
+                      const SizedBox(width: 12),
+                      Expanded(child: TextFormField(controller: _district, decoration: const InputDecoration(labelText: 'İlçe'))),
+                      const SizedBox(width: 12),
+                      Expanded(child: TextFormField(controller: _neighborhood, decoration: const InputDecoration(labelText: 'Mahalle'))),
+                    ]),
+                    const SizedBox(height: 12),
+                    TextFormField(controller: _address, minLines: 2, maxLines: 3, decoration: const InputDecoration(labelText: 'Adres', alignLabelWithHint: true)),
+                    const SizedBox(height: 12),
+                    TextFormField(controller: _customerNote, minLines: 2, maxLines: 3, decoration: const InputDecoration(labelText: 'Müşteri Notu', alignLabelWithHint: true)),
+                  ]),
+                ),
+                const SizedBox(height: 18),
+                _Section(
+                  title: 'Eski İşlem Geçmişi',
+                  child: Column(children: [
+                    for (var i = 0; i < _transactions.length; i++) ...[
+                      _TransactionEditor(
+                        index: i,
+                        row: _transactions[i],
+                        canDelete: _transactions.length > 1,
+                        onDelete: () => _removeTransaction(i),
+                        requiredValidator: _required,
+                      ),
+                      if (i != _transactions.length - 1) const Divider(height: 28),
+                    ],
+                    const SizedBox(height: 14),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(onPressed: _addTransaction, icon: const Icon(Icons.add), label: const Text('+ İşlem Ekle')),
+                    ),
+                  ]),
+                ),
+                const SizedBox(height: 20),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: FilledButton.icon(
+                    onPressed: _saving ? null : _save,
+                    icon: _saving ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.save_outlined),
+                    label: Text(_saving ? 'Kaydediliyor...' : 'Müşteri ve Geçmişini Kaydet'),
                   ),
                 ),
-              ),
+              ]),
             ),
+          ),
+        ),
+      ),
     );
   }
 }
 
-class _HistorySection extends StatelessWidget {
-  const _HistorySection({required this.icon, required this.title, required this.child});
-  final IconData icon; final String title; final Widget child;
+class _OldTransactionRow {
+  final description = TextEditingController();
+  final quantity = TextEditingController(text: '1');
+  final amount = TextEditingController();
+  DateTime? date;
+  void dispose() { description.dispose(); quantity.dispose(); amount.dispose(); }
+}
+
+class _TransactionEditor extends StatefulWidget {
+  const _TransactionEditor({required this.index, required this.row, required this.canDelete, required this.onDelete, required this.requiredValidator});
+  final int index;
+  final _OldTransactionRow row;
+  final bool canDelete;
+  final VoidCallback onDelete;
+  final String? Function(String?) requiredValidator;
+  @override
+  State<_TransactionEditor> createState() => _TransactionEditorState();
+}
+
+class _TransactionEditorState extends State<_TransactionEditor> {
+  @override
+  Widget build(BuildContext context) {
+    final f = DateFormat('dd.MM.yyyy', 'tr_TR');
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Text('İşlem ${widget.index + 1}', style: const TextStyle(fontWeight: FontWeight.w800)),
+        const Spacer(),
+        if (widget.canDelete) IconButton(onPressed: widget.onDelete, tooltip: 'İşlemi kaldır', icon: const Icon(Icons.delete_outline, color: Colors.red)),
+      ]),
+      const SizedBox(height: 8),
+      LayoutBuilder(builder: (context, constraints) {
+        final narrow = constraints.maxWidth < 850;
+        final fields = <Widget>[
+          InkWell(
+            onTap: () async {
+              final d = await showDatePicker(context: context, initialDate: widget.row.date ?? DateTime.now(), firstDate: DateTime(1990), lastDate: DateTime.now());
+              if (d != null) setState(() => widget.row.date = d);
+            },
+            child: InputDecorator(decoration: const InputDecoration(labelText: 'İşlem Tarihi *'), child: Text(widget.row.date == null ? 'Tarih seçin' : f.format(widget.row.date!))),
+          ),
+          TextFormField(controller: widget.row.description, decoration: const InputDecoration(labelText: 'Kullanılan Malzeme / Yapılan İşlem *'), validator: widget.requiredValidator),
+          TextFormField(controller: widget.row.quantity, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Adet *'), validator: (v) => (double.tryParse((v ?? '').replaceAll(',', '.')) ?? 0) <= 0 ? 'Geçerli adet girin' : null),
+          TextFormField(controller: widget.row.amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Tutar (₺)')),
+        ];
+        if (narrow) return Column(children: fields.expand((w) => [w, const SizedBox(height: 10)]).toList()..removeLast());
+        return Row(children: [
+          Expanded(flex: 2, child: fields[0]), const SizedBox(width: 10),
+          Expanded(flex: 5, child: fields[1]), const SizedBox(width: 10),
+          Expanded(flex: 1, child: fields[2]), const SizedBox(width: 10),
+          Expanded(flex: 2, child: fields[3]),
+        ]);
+      }),
+    ]);
+  }
+}
+
+class _Section extends StatelessWidget {
+  const _Section({required this.title, required this.child});
+  final String title;
+  final Widget child;
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(18),
-    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE0E8F0)), boxShadow: const [BoxShadow(color: Color(0x0A102030), blurRadius: 18, offset: Offset(0, 5))]),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Row(children: [Container(width: 38, height: 38, decoration: BoxDecoration(color: const Color(0xFFF0EBFF), borderRadius: BorderRadius.circular(10)), child: Icon(icon, color: const Color(0xFF6F4ED6))), const SizedBox(width: 10), Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF0B1F35)))]), const SizedBox(height: 16), child]),
+    width: double.infinity,
+    padding: const EdgeInsets.all(20),
+    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFDCE5EC))),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: Color(0xFF102033))),
+      const SizedBox(height: 16),
+      child,
+    ]),
   );
 }

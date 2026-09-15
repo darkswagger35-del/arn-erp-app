@@ -357,6 +357,14 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
             icon: const Icon(Icons.add, size: 18),
             label: const Text('Yeni Müşteri'),
           ),
+        if (widget.role != AppRole.technician && canEdit) ...<Widget>[
+          const SizedBox(width: 10),
+          OutlinedButton.icon(
+            onPressed: () => context.go('${_prefix()}/customers/historical'),
+            icon: const Icon(Icons.history_rounded, size: 18),
+            label: const Text('Eski Müşteri Kaydı'),
+          ),
+        ],
         if (widget.role == AppRole.manager || widget.role == AppRole.admin) ...<Widget>[
           const SizedBox(width: 10),
           OutlinedButton.icon(

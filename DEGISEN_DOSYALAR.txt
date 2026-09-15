@@ -1,16 +1,22 @@
-MOTUS V81 HOTFIX 2 - MOTUS Firmaları route düzeltmesi
+MOTUS V83 - Basit Eski Müşteri Kaydı
 
-Değişen:
-- lib/app/router.dart
+Değişen dosyalar:
+- lib/features/maintenance/presentation/historical_customer_screen.dart
+- lib/features/maintenance/data/maintenance_repository.dart
+- lib/features/customers/presentation/screens/customer_list_screen.dart
 
-Düzeltme:
-- /manager/platform-companies gerçek GoRoute olarak eklendi.
-- Mevcut güvenlik kuralı korunuyor: yalnız AppRole.admin erişebilir.
-- Firma yöneticisi (manager) bu ekrana erişemez.
+Yapılanlar:
+- Müşteriler ekranına Eski Müşteri Kaydı butonu eklendi.
+- Müşteri alanları: Ad, Soyad, Telefon, E-posta, İl, İlçe, Mahalle, Adres, Müşteri Notu.
+- Geçmiş işlem alanları: İşlem Tarihi, Kullanılan Malzeme / Yapılan İşlem, Adet, Tutar.
+- + İşlem Ekle ile aynı müşteriye birden fazla geçmiş işlem eklenebilir.
+- Tek buton: Müşteri ve Geçmişini Kaydet.
+- Sekreter, tekniker, ödeme durumu, bakım periyodu, cihaz marka/model vb. yok.
+- Yeni servis talebi oluşturmaz; doğrudan müşteri ve geçmiş işlem olarak kaydolur.
 
-Edge Function yeniden deploy gerekmez.
 SQL yok.
+Supabase Edge Function deploy gerekmez.
 
 Kurulum:
-ZIP'i C:\arn-erp-app üzerine çıkarın ve dosya değişimini onaylayın.
+ZIP içeriğini C:\arn-erp-app üzerine çıkarın ve dosya değişimini onaylayın.
 Ardından WEB_YAYINLA.bat çalıştırın.
