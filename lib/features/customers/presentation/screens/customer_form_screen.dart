@@ -4,8 +4,10 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/widgets/arn_app_bar.dart';
 import '../../../../core/widgets/management_shell.dart';
 import '../../../../core/auth/app_role.dart';
+import '../../../../core/services/supabase_client_provider.dart';
 import '../../data/models/customer_model.dart';
 import '../../../settings/data/company_app_settings.dart';
+import '../../../maintenance/data/maintenance_repository.dart';
 import '../providers/customer_providers.dart';
 
 class CustomerFormScreen extends ConsumerStatefulWidget {
@@ -33,6 +35,10 @@ class _CustomerFormScreenState extends ConsumerState<CustomerFormScreen> {
   bool isActive = true;
   DateTime registrationDate = DateTime.now();
   bool _isFormInitialized = false;
+  bool _historyLoading = false;
+  bool _historySaving = false;
+  List<MaintenanceProduct> _historyProducts = const [];
+  List<CustomerMaintenanceRecord> _historyRecords = const [];
 
   @override
   void initState() {
@@ -46,6 +52,7 @@ class _CustomerFormScreenState extends ConsumerState<CustomerFormScreen> {
         }
 
         ref.read(customerControllerProvider).loadCustomer(widget.customerId!);
+        _loadHistory();
       });
     }
   }
@@ -64,6 +71,7 @@ class _CustomerFormScreenState extends ConsumerState<CustomerFormScreen> {
           }
 
           ref.read(customerControllerProvider).loadCustomer(widget.customerId!);
+        _loadHistory();
         });
       }
     }
@@ -264,6 +272,44 @@ class _CustomerFormScreenState extends ConsumerState<CustomerFormScreen> {
                                 TextFormField(controller: addressController, minLines: 2, maxLines: 4, decoration: InputDecoration(labelText: addressRequired ? 'Açık Adres *' : 'Açık Adres', hintText: 'Sokak, bina, kat ve daire bilgisi', prefixIcon: const Icon(Icons.home_outlined), alignLabelWithHint: true), validator: (v) => addressRequired && (v == null || v.trim().isEmpty) ? 'Açık adres zorunludur' : null),
                               ]),
                             ),
+                            if (isEditing && widget.role != AppRole.technician) ...[
+                              const SizedBox(height: 16),
+                              _FormSection(
+                                icon: Icons.history_rounded,
+                                title: 'Geçmiş İşlemler',
+                                subtitle: 'Eksik kalmış eski bakım ve malzeme işlemlerini buradan ekleyin.',
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (_historyLoading)
+                                      const Padding(
+                                        padding: EdgeInsets.all(18),
+                                        child: Center(child: CircularProgressIndicator()),
+                                      )
+                                    else if (_historyRecords.isEmpty)
+                                      const Padding(
+                                        padding: EdgeInsets.symmetric(vertical: 8),
+                                        child: Text('Henüz kayıtlı geçmiş işlem yok.', style: TextStyle(color: Color(0xFF718096))),
+                                      )
+                                    else
+                                      ..._historyRecords.map((record) => _HistoryRecordTile(
+                                            record: record,
+                                            onEdit: () => _openHistoryDialog(record: record),
+                                            onDelete: () => _deleteHistory(record),
+                                          )),
+                                    const SizedBox(height: 10),
+                                    Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: FilledButton.icon(
+                                        onPressed: _historySaving ? null : () => _openHistoryDialog(),
+                                        icon: const Icon(Icons.add_rounded),
+                                        label: const Text('Geçmiş İşlem Ekle'),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 16),
                             _FormSection(
                               icon: Icons.notes_outlined,
@@ -289,6 +335,168 @@ class _CustomerFormScreenState extends ConsumerState<CustomerFormScreen> {
                 ),
     );
   }
+
+
+  MaintenanceRepository get _maintenanceRepository => MaintenanceRepository(ref.read(supabaseClientProvider));
+
+  Future<void> _loadHistory() async {
+    final customerId = widget.customerId;
+    if (customerId == null || customerId.isEmpty) return;
+    if (mounted) setState(() => _historyLoading = true);
+    try {
+      final results = await Future.wait([
+        _maintenanceRepository.getProducts(),
+        _maintenanceRepository.getCustomerRecords(customerId),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _historyProducts = results[0] as List<MaintenanceProduct>;
+        _historyRecords = (results[1] as List<CustomerMaintenanceRecord>)
+            .where((item) => item.serviceId == null)
+            .toList(growable: false);
+        _historyLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _historyLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Geçmiş işlemler yüklenemedi: $error')));
+    }
+  }
+
+  Future<void> _openHistoryDialog({CustomerMaintenanceRecord? record}) async {
+    if (_historyProducts.isEmpty) {
+      await _loadHistory();
+      if (_historyProducts.isEmpty) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Önce Ürünler ekranından en az bir ürün ekleyin.')));
+        return;
+      }
+    }
+    String? productId = record?.productId;
+    if (productId == null || !_historyProducts.any((p) => p.id == productId)) productId = _historyProducts.first.id;
+    DateTime date = record?.performedAt ?? DateTime.now();
+    final dateController = TextEditingController(text: _formatManualDate(date));
+    final quantityController = TextEditingController(text: _numberText(record?.quantity ?? 1));
+    final amountController = TextEditingController(text: _numberText(record?.amount ?? 0));
+    final formKey = GlobalKey<FormState>();
+
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(record == null ? 'Geçmiş İşlem Ekle' : 'Geçmiş İşlemi Düzenle'),
+          content: SizedBox(
+            width: 560,
+            child: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: dateController,
+                    decoration: const InputDecoration(labelText: 'İşlem Tarihi *', hintText: '10.03.2025', prefixIcon: Icon(Icons.calendar_today_outlined)),
+                    validator: (v) => _parseManualDate(v ?? '') == null ? 'Geçerli tarih girin' : null,
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: productId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Kullanılan Malzeme / Yapılan İşlem *', prefixIcon: Icon(Icons.inventory_2_outlined)),
+                    items: _historyProducts.map((p) => DropdownMenuItem(value: p.id, child: Text(p.name, overflow: TextOverflow.ellipsis))).toList(),
+                    onChanged: (value) => setDialogState(() => productId = value),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(children: [
+                    Expanded(child: TextFormField(
+                      controller: quantityController,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: 'Adet *'),
+                      validator: (v) => (_parseNumber(v ?? '') ?? 0) <= 0 ? 'Adet girin' : null,
+                    )),
+                    const SizedBox(width: 12),
+                    Expanded(child: TextFormField(
+                      controller: amountController,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: 'Tutar (TL) *'),
+                      validator: (v) => (_parseNumber(v ?? '') ?? -1) < 0 ? 'Tutar girin' : null,
+                    )),
+                  ]),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Vazgeç')),
+            FilledButton(
+              onPressed: () async {
+                if (!formKey.currentState!.validate() || productId == null) return;
+                date = _parseManualDate(dateController.text)!;
+                Navigator.pop(dialogContext, true);
+              },
+              child: Text(record == null ? 'İşlemi Ekle' : 'Kaydet'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true || productId == null || widget.customerId == null) return;
+    setState(() => _historySaving = true);
+    try {
+      if (record == null) {
+        await _maintenanceRepository.addCustomerHistoryV84(
+          customerId: widget.customerId!,
+          productId: productId!,
+          performedAt: date,
+          quantity: _parseNumber(quantityController.text) ?? 1,
+          amount: _parseNumber(amountController.text) ?? 0,
+        );
+      } else {
+        await _maintenanceRepository.updateCustomerRecord(
+          record: record,
+          productId: productId!,
+          performedAt: date,
+          nextMaintenanceDate: record.nextMaintenanceDate,
+          secretaryId: record.secretaryId,
+          technicianId: record.technicianId,
+          notes: record.notes ?? '',
+          quantity: _parseNumber(quantityController.text) ?? 1,
+          amount: _parseNumber(amountController.text) ?? 0,
+          paymentStatus: record.paymentStatus,
+        );
+      }
+      await _loadHistory();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(record == null ? 'Geçmiş işlem eklendi.' : 'Geçmiş işlem güncellendi.')));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('İşlem kaydedilemedi: $error')));
+    } finally {
+      if (mounted) setState(() => _historySaving = false);
+    }
+  }
+
+  Future<void> _deleteHistory(CustomerMaintenanceRecord record) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Geçmiş işlem silinsin mi?'),
+        content: Text('${record.productName} kaydı kalıcı olarak silinecek.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Vazgeç')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Sil')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await _maintenanceRepository.deleteCustomerHistoryTransaction(record);
+      await _loadHistory();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Geçmiş işlem silindi.')));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Silinemedi: $error')));
+    }
+  }
+
+  double? _parseNumber(String value) => double.tryParse(value.trim().replaceAll('.', '').replaceAll(',', '.'));
+  String _numberText(double value) => value == value.roundToDouble() ? value.toInt().toString() : value.toStringAsFixed(2).replaceAll('.', ',');
 
 
   DateTime? _parseManualDate(String value) {
@@ -467,6 +675,35 @@ class _CustomerFormScreenState extends ConsumerState<CustomerFormScreen> {
       case AppRole.technician:
         return '/technician-dashboard';
     }
+  }
+}
+
+
+class _HistoryRecordTile extends StatelessWidget {
+  const _HistoryRecordTile({required this.record, required this.onEdit, required this.onDelete});
+  final CustomerMaintenanceRecord record;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final d = record.performedAt;
+    final date = '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.${d.year}';
+    final quantity = record.quantity == record.quantity.roundToDouble() ? record.quantity.toInt().toString() : record.quantity.toStringAsFixed(2);
+    final amount = record.amount.toStringAsFixed(2).replaceAll('.', ',');
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(color: const Color(0xFFF7FAFC), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFE0E8F0))),
+      child: Row(children: [
+        SizedBox(width: 100, child: Text(date, style: const TextStyle(fontWeight: FontWeight.w700))),
+        Expanded(child: Text(record.productName, style: const TextStyle(fontWeight: FontWeight.w700))),
+        SizedBox(width: 70, child: Text('$quantity Adet')),
+        SizedBox(width: 110, child: Text('$amount TL', style: const TextStyle(fontWeight: FontWeight.w800))),
+        IconButton(tooltip: 'Düzenle', onPressed: onEdit, icon: const Icon(Icons.edit_outlined)),
+        IconButton(tooltip: 'Sil', onPressed: onDelete, icon: const Icon(Icons.delete_outline_rounded)),
+      ]),
+    );
   }
 }
 

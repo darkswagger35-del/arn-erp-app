@@ -47,6 +47,11 @@ class MaintenanceReminder {
     required this.customerName,
     required this.phone,
     required this.address,
+    this.email = '',
+    this.city = '',
+    this.district = '',
+    this.neighborhood = '',
+    this.customerNotes = '',
     required this.productName,
     required this.performedAt,
     required this.nextMaintenanceDate,
@@ -63,6 +68,11 @@ class MaintenanceReminder {
   final String customerName;
   final String phone;
   final String address;
+  final String email;
+  final String city;
+  final String district;
+  final String neighborhood;
+  final String customerNotes;
   final String productName;
   final DateTime performedAt;
   final DateTime nextMaintenanceDate;
@@ -99,7 +109,12 @@ class MaintenanceReminder {
       customerName: customer['full_name']?.toString() ?? 'Müşteri',
       phone: customer['phone']?.toString() ?? '',
       address: customer['address']?.toString() ?? '',
-      productName: product['name']?.toString() ?? 'Ürün',
+      email: customer['email']?.toString() ?? '',
+      city: customer['city']?.toString() ?? '',
+      district: customer['district']?.toString() ?? '',
+      neighborhood: customer['neighborhood']?.toString() ?? '',
+      customerNotes: customer['notes']?.toString() ?? '',
+      productName: product['name']?.toString() ?? map['product_name']?.toString() ?? 'Ürün',
       performedAt: DateTime.tryParse(map['performed_at']?.toString() ?? '') ?? DateTime.now(),
       nextMaintenanceDate: DateTime.tryParse(map['next_maintenance_date']?.toString() ?? '') ?? DateTime.now(),
       assignedUserName: profile['full_name']?.toString(),
@@ -192,16 +207,10 @@ class CustomerMaintenanceRecord {
   }
 }
 
-
 class HistoricalTransactionInput {
-  const HistoricalTransactionInput({
-    required this.date,
-    required this.description,
-    required this.quantity,
-    required this.amount,
-  });
-
+  const HistoricalTransactionInput({required this.date, required this.productId, required this.description, required this.quantity, required this.amount});
   final DateTime date;
+  final String productId;
   final String description;
   final double quantity;
   final double amount;
@@ -238,6 +247,46 @@ class MaintenanceRepository {
   }
 
 
+  Future<String> createSimpleHistoricalCustomer({
+    required String firstName, required String lastName, required String phone, required String email,
+    required String city, required String district, required String neighborhood, required String address,
+    required String customerNote, required List<HistoricalTransactionInput> transactions,
+  }) async {
+    if (transactions.isEmpty) throw StateError('En az bir işlem ekleyin.');
+    final companyId = await _companyId();
+    final userId = _client.auth.currentUser?.id;
+    final sorted = [...transactions]..sort((a, b) => a.date.compareTo(b.date));
+    final customer = await _client.from('customers').insert({
+      'company_id': companyId, 'customer_type': 'individual',
+      'full_name': '${firstName.trim()} ${lastName.trim()}'.trim(), 'phone': phone.trim(),
+      'email': email.trim().isEmpty ? null : email.trim(), 'city': city.trim().isEmpty ? null : city.trim(),
+      'district': district.trim().isEmpty ? null : district.trim(), 'neighborhood': neighborhood.trim().isEmpty ? null : neighborhood.trim(),
+      'address': address.trim().isEmpty ? null : address.trim(), 'notes': customerNote.trim().isEmpty ? null : customerNote.trim(),
+      'is_active': true, 'registration_date': sorted.first.date.toIso8601String(), 'created_by': userId, 'updated_by': userId,
+    }).select('id').single();
+    final customerId = customer['id'].toString();
+    final batchId = 'manual-${DateTime.now().microsecondsSinceEpoch}-$customerId';
+    final products = await getProducts();
+    final byId = {for (final p in products) p.id: p};
+    for (var i = 0; i < sorted.length; i++) {
+      final tx = sorted[i]; final date = tx.date.toIso8601String().split('T').first; final sourceRow = i + 1;
+      final product = byId[tx.productId];
+      DateTime? next;
+      if (product != null && product.maintenanceMonths > 0) { next = DateTime(tx.date.year, tx.date.month + product.maintenanceMonths, tx.date.day); }
+      await _client.from('customer_maintenance_records').insert({
+        'company_id': companyId, 'customer_id': customerId, 'product_id': tx.productId, 'performed_at': date,
+        'next_maintenance_date': next?.toIso8601String().split('T').first, 'product_name': tx.description.trim(),
+        'import_batch_id': batchId, 'import_source_row': sourceRow, 'created_by': userId,
+      });
+      await _client.from('historical_customer_sales').insert({
+        'company_id': companyId, 'customer_id': customerId, 'product_id': tx.productId, 'product_name': tx.description.trim(),
+        'quantity': tx.quantity, 'amount': tx.amount, 'payment_status': 'paid', 'transaction_date': date,
+        'import_batch_id': batchId, 'import_source_row': sourceRow, 'created_by': userId,
+      });
+    }
+    return customerId;
+  }
+
   Future<List<MaintenanceUser>> getHistoricalStaff() async {
     final rows = await _client.rpc('list_historical_staff_v17');
     return List<Map<String, dynamic>>.from(rows as List)
@@ -256,70 +305,6 @@ class MaintenanceRepository {
       'technician_name': list.first['technician_name']?.toString(),
     };
   }
-
-  Future<String> createSimpleHistoricalCustomer({
-    required String firstName,
-    required String lastName,
-    required String phone,
-    required String email,
-    required String city,
-    required String district,
-    required String neighborhood,
-    required String address,
-    required String customerNote,
-    required List<HistoricalTransactionInput> transactions,
-  }) async {
-    if (transactions.isEmpty) throw StateError('En az bir işlem ekleyin.');
-    final companyId = await _companyId();
-    final userId = _client.auth.currentUser?.id;
-    final sorted = [...transactions]..sort((a, b) => a.date.compareTo(b.date));
-    final customer = await _client.from('customers').insert({
-      'company_id': companyId,
-      'customer_type': 'individual',
-      'full_name': '${firstName.trim()} ${lastName.trim()}'.trim(),
-      'phone': phone.trim(),
-      'email': email.trim().isEmpty ? null : email.trim(),
-      'city': city.trim().isEmpty ? null : city.trim(),
-      'district': district.trim().isEmpty ? null : district.trim(),
-      'neighborhood': neighborhood.trim().isEmpty ? null : neighborhood.trim(),
-      'address': address.trim().isEmpty ? null : address.trim(),
-      'notes': customerNote.trim().isEmpty ? null : customerNote.trim(),
-      'is_active': true,
-      'registration_date': sorted.first.date.toIso8601String(),
-      'created_by': userId,
-      'updated_by': userId,
-    }).select('id').single();
-    final customerId = customer['id'].toString();
-    final batchId = 'manual-${DateTime.now().microsecondsSinceEpoch}-$customerId';
-    for (var i = 0; i < sorted.length; i++) {
-      final tx = sorted[i];
-      final date = tx.date.toIso8601String().split('T').first;
-      final sourceRow = i + 1;
-      await _client.from('customer_maintenance_records').insert({
-        'company_id': companyId,
-        'customer_id': customerId,
-        'performed_at': date,
-        'product_name': tx.description.trim(),
-        'import_batch_id': batchId,
-        'import_source_row': sourceRow,
-        'created_by': userId,
-      });
-      await _client.from('historical_customer_sales').insert({
-        'company_id': companyId,
-        'customer_id': customerId,
-        'product_name': tx.description.trim(),
-        'quantity': tx.quantity,
-        'amount': tx.amount,
-        'payment_status': 'paid',
-        'transaction_date': date,
-        'import_batch_id': batchId,
-        'import_source_row': sourceRow,
-        'created_by': userId,
-      });
-    }
-    return customerId;
-  }
-
   Future<String> createHistoricalCustomerV17({
     required String fullName,
     required String phone,
@@ -401,6 +386,22 @@ class MaintenanceRepository {
       'created_by': userId,
     });
     return customerId;
+  }
+
+  Future<void> addCustomerHistoryV84({
+    required String customerId,
+    required String productId,
+    required DateTime performedAt,
+    required double quantity,
+    required double amount,
+  }) async {
+    await _client.rpc('add_customer_history_v84', params: {
+      'p_customer_id': customerId,
+      'p_product_id': productId,
+      'p_performed_at': performedAt.toIso8601String().split('T').first,
+      'p_quantity': quantity,
+      'p_amount': amount,
+    });
   }
 
   Future<List<CustomerMaintenanceRecord>> getCustomerRecords(String customerId) async {
@@ -552,8 +553,8 @@ class MaintenanceRepository {
     final rows = await _client
         .from('customer_maintenance_records')
         .select(
-          'id, customer_id, performed_at, next_maintenance_date, notes, '
-          'customers(full_name, phone, address, is_active), products(name, maintenance_months), '
+          'id, customer_id, product_name, performed_at, next_maintenance_date, notes, '
+          'customers(full_name, phone, email, city, district, neighborhood, address, notes, is_active), products(name, maintenance_months), '
           'assigned_profile:profiles!customer_maintenance_records_assigned_user_id_fkey(full_name), '
           'secretary_profile:profiles!customer_maintenance_records_secretary_id_fkey(full_name), '
           'technician_profile:profiles!customer_maintenance_records_technician_id_fkey(full_name)',
@@ -584,17 +585,14 @@ class MaintenanceRepository {
     dynamic query = _client
         .from('customer_maintenance_records')
         .select(
-          'id, customer_id, performed_at, next_maintenance_date, notes, '
-          'customers(full_name, phone, address, is_active), products(name, maintenance_months), '
+          'id, customer_id, product_name, performed_at, next_maintenance_date, notes, '
+          'customers(full_name, phone, email, city, district, neighborhood, address, notes, is_active), products(name, maintenance_months), '
           'assigned_profile:profiles!customer_maintenance_records_assigned_user_id_fkey(full_name), '
           'secretary_profile:profiles!customer_maintenance_records_secretary_id_fkey(full_name), '
           'technician_profile:profiles!customer_maintenance_records_technician_id_fkey(full_name)',
         )
         .not('next_maintenance_date', 'is', null)
         .lte('next_maintenance_date', end.toIso8601String().split('T').first);
-    if (role == 'secretary' && userId != null) {
-      query = query.eq('secretary_id', userId);
-    }
     final rows = await query.order('next_maintenance_date');
     var reminders = List<Map<String, dynamic>>.from(rows)
         .map(MaintenanceReminder.fromMap)

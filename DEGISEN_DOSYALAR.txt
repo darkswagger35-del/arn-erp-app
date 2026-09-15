@@ -1,22 +1,10 @@
-MOTUS V83 - Basit Eski Müşteri Kaydı
-
-Değişen dosyalar:
-- lib/features/maintenance/presentation/historical_customer_screen.dart
-- lib/features/maintenance/data/maintenance_repository.dart
-- lib/features/customers/presentation/screens/customer_list_screen.dart
-
-Yapılanlar:
-- Müşteriler ekranına Eski Müşteri Kaydı butonu eklendi.
-- Müşteri alanları: Ad, Soyad, Telefon, E-posta, İl, İlçe, Mahalle, Adres, Müşteri Notu.
-- Geçmiş işlem alanları: İşlem Tarihi, Kullanılan Malzeme / Yapılan İşlem, Adet, Tutar.
-- + İşlem Ekle ile aynı müşteriye birden fazla geçmiş işlem eklenebilir.
-- Tek buton: Müşteri ve Geçmişini Kaydet.
-- Sekreter, tekniker, ödeme durumu, bakım periyodu, cihaz marka/model vb. yok.
-- Yeni servis talebi oluşturmaz; doğrudan müşteri ve geçmiş işlem olarak kaydolur.
-
-SQL yok.
-Supabase Edge Function deploy gerekmez.
-
-Kurulum:
-ZIP içeriğini C:\arn-erp-app üzerine çıkarın ve dosya değişimini onaylayın.
-Ardından WEB_YAYINLA.bat çalıştırın.
+MOTUS V87
+- Naz Uran / normal admin hesabindan MOTUS Firmalari menusu kaldirildi.
+- Eski Musteri Kaydi: Kullanilan Malzeme / Yapilan Islem artik elle yazilmaz; aktif Urunler listesinden secilir.
+- Secilen urunun bakim suresi varsa eski islem tarihinden sonraki bakim tarihi otomatik olusur.
+- Bakimi Yaklasanlar tum sekreterler icin ortak havuzdur; secretary_id ile kisiye ozel filtre yoktur.
+- Bakim listesine Detayli Gor ve Ara butonlari eklendi.
+- Detay penceresinde telefon, e-posta, il/ilce, mahalle, adres, urun, son islem, bakim tarihi ve notlar gorunur.
+- Musteri karti butonu customer_id varsa acilir.
+- V84 musteri duzenle ekranindaki gecmis islem ekle/duzenle/sil ve urun secimi korunur.
+SQL YOK. Sadece WEB_YAYINLA.bat calistirin.

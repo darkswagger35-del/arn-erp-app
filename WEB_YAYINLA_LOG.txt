@@ -1,5 +1,5 @@
 MOTUS WEB YAYINLAMA LOGU
-Tarih: Sal 15.09.2026 16:49:58,64
+Tarih: Sal 15.09.2026 17:51:48,29
 Klasor: C:\arn-erp-app
 
 ===== FLUTTER PUB GET =====
@@ -170,7 +170,7 @@ Consider addressing these issues to enable wasm builds. See docs for more info: 
 Use --no-wasm-dry-run to disable these warnings.
 Expected to find fonts for (MaterialIcons, packages/cupertino_icons/CupertinoIcons), but found (MaterialIcons). This usually means you are referring to font families in an IconData class but not including them in the assets section of your pubspec.yaml, are missing the package that would include them, or are missing "uses-material-design: true".
 Font asset "MaterialIcons-Regular.otf" was tree-shaken, reducing it from 1645184 to 43760 bytes (97.3% reduction). Tree-shaking can be disabled by providing the --no-tree-shake-icons flag when building your app.
-Compiling lib\main.dart for the Web...                            130,3s
+Compiling lib\main.dart for the Web...                            264,7s
 √ Built build\web
 Yandex proxy: build\web\api\yandex-geocode.js hazir.
 
@@ -193,40 +193,3 @@ Retrieving project…
 Downloading
 
 ✓ Updated         .env.local file
-Vercel CLI 59.17.0 (Node.js 24.18.0)
-Deploying motus-app
-Uploading [--------------------] (0.0B/6.6MB)
-Uploading [=====---------------] (1.7MB/6.6MB)
-Uploading [==========----------] (3.3MB/6.6MB)
-Uploading [===============-----] (4.9MB/6.6MB)
-Uploading [====================] (6.6MB/6.6MB)
-  Inspect         https://vercel.com/darkswagger35-dels-projects/motus-app/CsKbZKp7NLMw4NiUaoCv6zWCSKQ6
-  Production      https://motus-lk21v6r86-darkswagger35-dels-projects.vercel.app
-https://motus-lk21v6r86-darkswagger35-dels-projects.vercel.appBuilding…
-Building…
-Running build in Washington, D.C., USA (East) – iad1
-Build machine configuration: 2 cores, 8 GB
-Retrieving list of deployment files...
-Previous build caches not available.
-Downloading 54 deployment files...
-Running "vercel build"
-Vercel CLI 59.16.0
-Build Completed in /vercel/output [253ms]
-Deploying outputs...
-[2K[1A[2K[G  Production      https://motus-lk21v6r86-darkswagger35-dels-projects.vercel.app
-Completing…
-▲ Aliased         https://motus-app-three.vercel.app
-
-✓ Ready in 14s
-
-Next steps:
-- Automatically deploy changes on every push by connecting Git:
-  vercel git connect
-- Check the deployment response:
-  vercel curl https://motus-lk21v6r86-darkswagger35-dels-projects.vercel.app
-- View build logs:
-  vercel inspect motus-lk21v6r86-darkswagger35-dels-projects.vercel.app --logs
-- Create a new deployment from the same source:
-  vercel redeploy motus-lk21v6r86-darkswagger35-dels-projects.vercel.app
-
-SONUC: BASARILI

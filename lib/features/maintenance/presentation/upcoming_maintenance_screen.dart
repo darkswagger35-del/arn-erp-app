@@ -133,6 +133,54 @@ class _UpcomingMaintenanceScreenState
     }
   }
 
+
+  Future<void> _callCustomer(MaintenanceReminder item) async {
+    if (item.phone.trim().isEmpty) return;
+    final uri = Uri(scheme: 'tel', path: item.phone.trim());
+    if (!await launchUrl(uri, mode: LaunchMode.externalApplication) && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Telefon araması açılamadı.')));
+    }
+  }
+
+  Future<void> _showCustomerDetails(MaintenanceReminder item) async {
+    final date = DateFormat('dd.MM.yyyy', 'tr_TR');
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Row(children: [
+          const Icon(Icons.person_search_outlined, color: Color(0xFF0AAEC0)),
+          const SizedBox(width: 8),
+          Expanded(child: Text(item.customerName)),
+        ]),
+        content: SizedBox(
+          width: 620,
+          child: SingleChildScrollView(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              _DetailLine('Telefon', item.phone.isEmpty ? 'Telefon bilgisi yok' : item.phone),
+              _DetailLine('E-posta', item.email.isEmpty ? '-' : item.email),
+              _DetailLine('İl / İlçe', [item.city, item.district].where((e) => e.isNotEmpty).join(' / ').isEmpty ? '-' : [item.city, item.district].where((e) => e.isNotEmpty).join(' / ')),
+              _DetailLine('Mahalle', item.neighborhood.isEmpty ? '-' : item.neighborhood),
+              _DetailLine('Adres', item.address.isEmpty ? 'Adres bilgisi yok' : item.address),
+              const Divider(height: 24),
+              _DetailLine('Bakım / Ürün', item.productName),
+              _DetailLine('Son İşlem', date.format(item.performedAt)),
+              _DetailLine('Bakım Tarihi', date.format(item.nextMaintenanceDate)),
+              if (item.customerNotes.isNotEmpty) _DetailLine('Müşteri Notu', item.customerNotes),
+              if ((item.notes ?? '').trim().isNotEmpty) _DetailLine('Bakım Notu', item.notes!.trim()),
+            ]),
+          ),
+        ),
+        actions: [
+          OutlinedButton.icon(onPressed: item.phone.isEmpty ? null : () => _callCustomer(item), icon: const Icon(Icons.phone_outlined), label: const Text('Ara')),
+          OutlinedButton.icon(onPressed: item.phone.isEmpty ? null : () => _sendWhatsApp(item), icon: const Icon(Icons.chat_outlined), label: const Text('WhatsApp')),
+          if (item.customerId.isNotEmpty)
+            FilledButton.icon(onPressed: () { Navigator.pop(dialogContext); final prefix = widget.role == AppRole.secretary ? '/secretary' : '/manager'; context.go('$prefix/customers/${item.customerId}'); }, icon: const Icon(Icons.badge_outlined), label: const Text('Müşteri Kartı')),
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Kapat')),
+        ],
+      ),
+    );
+  }
+
   Future<void> _setMaintenanceFollowUp(MaintenanceReminder item) async {
     final currentMarkers = (item.notes ?? '')
         .split('\n')
@@ -297,8 +345,16 @@ class _UpcomingMaintenanceScreenState
                                 subtitle: Text('${item.productName} • ${date.format(item.nextMaintenanceDate)} • $status\n${item.phone}${item.address.isNotEmpty ? ' • ${item.address}' : ''}'),
                                 isThreeLine: true,
                                 trailing: Wrap(spacing: 6, children: [
+                                  FilledButton.tonalIcon(
+                                    onPressed: () => _showCustomerDetails(item),
+                                    icon: const Icon(Icons.visibility_outlined), label: const Text('Detaylı Gör'),
+                                  ),
                                   OutlinedButton.icon(
-                                    onPressed: () { final prefix = widget.role == AppRole.technician ? '/technician' : widget.role == AppRole.secretary ? '/secretary' : '/manager'; context.go('$prefix/customers/${item.customerId}'); },
+                                    onPressed: item.phone.isEmpty ? null : () => _callCustomer(item),
+                                    icon: const Icon(Icons.phone_outlined), label: const Text('Ara'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: item.customerId.isEmpty ? null : () { final prefix = widget.role == AppRole.technician ? '/technician' : widget.role == AppRole.secretary ? '/secretary' : '/manager'; context.go('$prefix/customers/${item.customerId}'); },
                                     icon: const Icon(Icons.badge_outlined), label: const Text('Müşteri'),
                                   ),
                                   if (widget.role != AppRole.technician)
@@ -327,6 +383,20 @@ class _UpcomingMaintenanceScreenState
     );
   }
 
+}
+
+class _DetailLine extends StatelessWidget {
+  const _DetailLine(this.label, this.value);
+  final String label;
+  final String value;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SizedBox(width: 120, child: Text(label, style: const TextStyle(color: Color(0xFF718096), fontWeight: FontWeight.w700))),
+      Expanded(child: SelectableText(value, style: const TextStyle(fontWeight: FontWeight.w700))),
+    ]),
+  );
 }
 
 class _MaintenanceStat extends StatelessWidget {

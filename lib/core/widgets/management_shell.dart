@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -40,6 +40,17 @@ class ManagementShell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final isDesktop = MediaQuery.sizeOf(context).width >= 980;
     final authState = ref.watch(authControllerProvider);
+    final effectiveRole = authState.role ?? role;
+    final effectivePrefix = switch (effectiveRole) {
+      AppRole.secretary => '/secretary',
+      AppRole.technician => '/technician',
+      _ => '/manager',
+    };
+    final effectiveDashboardRoute = switch (effectiveRole) {
+      AppRole.secretary => '/secretary-dashboard',
+      AppRole.technician => '/technician-dashboard',
+      _ => '/admin-dashboard',
+    };
     final appSettings = ref.watch(companyAppSettingsProvider).asData?.value;
     final lightBackground = _hexColor(
       appSettings?.appearanceString('content_background', fallback: '#F4F7FB') ?? '#F4F7FB',
@@ -47,12 +58,12 @@ class ManagementShell extends ConsumerWidget {
     );
     final displayName = (authState.profile?.fullName.trim().isNotEmpty ?? false)
         ? authState.profile!.fullName.trim()
-        : role.label;
+        : effectiveRole.label;
     final currentPath = GoRouterState.of(context).uri.path;
     final sidebar = _ManagementSidebar(
-      role: role,
-      prefix: _prefix,
-      dashboardRoute: _dashboardRoute,
+      role: effectiveRole,
+      prefix: effectivePrefix,
+      dashboardRoute: effectiveDashboardRoute,
       currentPath: currentPath,
       displayName: displayName,
     );
@@ -377,7 +388,6 @@ class _ManagementSidebar extends ConsumerWidget {
         children: const [
           _SideItem(Icons.assignment_outlined, 'Servis Talepleri', '/manager/service-requests'),
           _SideItem(Icons.location_on_outlined, 'Bölgeler & Rota', '/manager/dispatch'),
-          _SideItem(Icons.person_pin_circle_outlined, 'Tekniker Konumları', '/manager/technician-locations'),
           _SideItem(Icons.calendar_month_outlined, 'Takvim', '/manager/service-planning'),
           _SideItem(Icons.description_outlined, 'Servis Formları', '/manager/service-documents'),
           _SideItem(Icons.design_services_outlined, 'Form Tasarımcısı', '/manager/service-form-designer'),
@@ -444,13 +454,6 @@ class _ManagementSidebar extends ConsumerWidget {
                 children: role == AppRole.manager || role == AppRole.admin
                     ? [
                         _sideTile(context, _SideItem(Icons.dashboard_outlined, 'Ana Panel', dashboardRoute), accentColor: accentColor, accentIconColor: accentIconColor),
-                        if (role == AppRole.admin)
-                          _sideTile(
-                            context,
-                            const _SideItem(Icons.apartment_rounded, 'MOTUS Firmaları', '/manager/platform-companies'),
-                            accentColor: accentColor,
-                            accentIconColor: accentIconColor,
-                          ),
                         _sideTile(context, _SideItem(Icons.people_alt_outlined, 'Müşteriler', '$prefix/customers'), accentColor: accentColor, accentIconColor: accentIconColor),
                         const SizedBox(height: 4),
                         ...managerGroups.map((group) => _groupTile(context, group, accentColor: accentColor, accentIconColor: accentIconColor)),
@@ -582,4 +585,3 @@ class _SideItem {
   final String label;
   final String route;
 }
-

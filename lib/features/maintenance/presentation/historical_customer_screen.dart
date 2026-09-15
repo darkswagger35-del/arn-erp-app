@@ -29,6 +29,32 @@ class _HistoricalCustomerScreenState extends ConsumerState<HistoricalCustomerScr
   final _customerNote = TextEditingController();
   final List<_OldTransactionRow> _transactions = <_OldTransactionRow>[_OldTransactionRow()];
   bool _saving = false;
+  bool _loadingProducts = true;
+  List<MaintenanceProduct> _products = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadProducts());
+  }
+
+  Future<void> _loadProducts() async {
+    try {
+      final products = await _repo.getProducts();
+      if (!mounted) return;
+      setState(() {
+        _products = products;
+        _loadingProducts = false;
+        for (final row in _transactions) {
+          row.productId ??= products.isEmpty ? null : products.first.id;
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loadingProducts = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ürünler yüklenemedi: $e')));
+    }
+  }
 
   MaintenanceRepository get _repo => MaintenanceRepository(ref.read(supabaseClientProvider));
 
@@ -43,7 +69,7 @@ class _HistoricalCustomerScreenState extends ConsumerState<HistoricalCustomerScr
 
   String? _required(String? value) => value == null || value.trim().isEmpty ? 'Zorunlu alan' : null;
 
-  void _addTransaction() => setState(() => _transactions.add(_OldTransactionRow()));
+  void _addTransaction() => setState(() => _transactions.add(_OldTransactionRow(productId: _products.isEmpty ? null : _products.first.id)));
 
   void _removeTransaction(int index) {
     if (_transactions.length == 1) return;
@@ -54,6 +80,10 @@ class _HistoricalCustomerScreenState extends ConsumerState<HistoricalCustomerScr
 
   Future<void> _save() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (_transactions.any((row) => row.productId == null)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Her işlem için mevcut ürünlerden birini seçin.')));
+      return;
+    }
     if (_transactions.any((row) => row.date == null)) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Her işlem için tarih seçin.')));
       return;
@@ -72,7 +102,8 @@ class _HistoricalCustomerScreenState extends ConsumerState<HistoricalCustomerScr
         customerNote: _customerNote.text,
         transactions: _transactions.map((row) => HistoricalTransactionInput(
           date: row.date!,
-          description: row.description.text,
+          productId: row.productId!,
+          description: _products.firstWhere((p) => p.id == row.productId).name,
           quantity: double.tryParse(row.quantity.text.replaceAll(',', '.')) ?? 1,
           amount: double.tryParse(row.amount.text.replaceAll('.', '').replaceAll(',', '.')) ?? 0,
         )).toList(growable: false),
@@ -138,6 +169,8 @@ class _HistoricalCustomerScreenState extends ConsumerState<HistoricalCustomerScr
                       _TransactionEditor(
                         index: i,
                         row: _transactions[i],
+                        products: _products,
+                        loadingProducts: _loadingProducts,
                         canDelete: _transactions.length > 1,
                         onDelete: () => _removeTransaction(i),
                         requiredValidator: _required,
@@ -171,17 +204,20 @@ class _HistoricalCustomerScreenState extends ConsumerState<HistoricalCustomerScr
 }
 
 class _OldTransactionRow {
-  final description = TextEditingController();
+  _OldTransactionRow({this.productId});
+  String? productId;
   final quantity = TextEditingController(text: '1');
   final amount = TextEditingController();
   DateTime? date;
-  void dispose() { description.dispose(); quantity.dispose(); amount.dispose(); }
+  void dispose() { quantity.dispose(); amount.dispose(); }
 }
 
 class _TransactionEditor extends StatefulWidget {
-  const _TransactionEditor({required this.index, required this.row, required this.canDelete, required this.onDelete, required this.requiredValidator});
+  const _TransactionEditor({required this.index, required this.row, required this.products, required this.loadingProducts, required this.canDelete, required this.onDelete, required this.requiredValidator});
   final int index;
   final _OldTransactionRow row;
+  final List<MaintenanceProduct> products;
+  final bool loadingProducts;
   final bool canDelete;
   final VoidCallback onDelete;
   final String? Function(String?) requiredValidator;
@@ -210,7 +246,15 @@ class _TransactionEditorState extends State<_TransactionEditor> {
             },
             child: InputDecorator(decoration: const InputDecoration(labelText: 'İşlem Tarihi *'), child: Text(widget.row.date == null ? 'Tarih seçin' : f.format(widget.row.date!))),
           ),
-          TextFormField(controller: widget.row.description, decoration: const InputDecoration(labelText: 'Kullanılan Malzeme / Yapılan İşlem *'), validator: widget.requiredValidator),
+          DropdownButtonFormField<String>(
+            value: widget.products.any((p) => p.id == widget.row.productId) ? widget.row.productId : null,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Kullanılan Malzeme / Yapılan İşlem *'),
+            hint: Text(widget.loadingProducts ? 'Ürünler yükleniyor...' : 'Mevcut ürünlerden seçin'),
+            items: widget.products.map((p) => DropdownMenuItem(value: p.id, child: Text(p.name, overflow: TextOverflow.ellipsis))).toList(),
+            onChanged: widget.loadingProducts ? null : (v) => setState(() => widget.row.productId = v),
+            validator: (v) => v == null ? 'Ürün seçin' : null,
+          ),
           TextFormField(controller: widget.row.quantity, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Adet *'), validator: (v) => (double.tryParse((v ?? '').replaceAll(',', '.')) ?? 0) <= 0 ? 'Geçerli adet girin' : null),
           TextFormField(controller: widget.row.amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Tutar (₺)')),
         ];
