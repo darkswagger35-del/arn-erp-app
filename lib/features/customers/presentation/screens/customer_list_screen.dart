@@ -35,6 +35,7 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
   bool? _active = true;
   CustomerModel? _selectedCustomer;
   int? _activeCustomerCount;
+  int? _inactiveCustomerCount;
   bool _loadingCount = true;
   List<String> _cities = const <String>[];
   Map<String, List<String>> _districtsByCity = const <String, List<String>>{};
@@ -198,14 +199,14 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
     try {
       final client = Supabase.instance.client;
       final viewer = await _viewerContext();
-      const pageSize = 1000;
+      const pageSize = 500;
       var offset = 0;
       var total = 0;
+      var inactive = 0;
       while (true) {
         dynamic query = client
             .from('customers')
-            .select('id')
-            .eq('is_active', true)
+            .select('id, is_active')
             .filter('deleted_at', 'is', null);
         if (viewer['companyId'] != null && viewer['companyId']!.isNotEmpty) {
           query = query.eq('company_id', viewer['companyId']!);
@@ -214,15 +215,22 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
           query = query.eq('created_by', viewer['id']!);
         }
         final rows = List<Map<String, dynamic>>.from(
-          await query.range(offset, offset + pageSize - 1),
+          await query.order('id').range(offset, offset + pageSize - 1),
         );
-        total += rows.length;
-        if (rows.length < pageSize) break;
-        offset += pageSize;
+        for (final row in rows) {
+          if (row['is_active'] == true) {
+            total++;
+          } else {
+            inactive++;
+          }
+        }
+        if (rows.isEmpty) break;
+        offset += rows.length;
       }
       if (!mounted) return;
       setState(() {
         _activeCustomerCount = total;
+        _inactiveCustomerCount = inactive;
         _loadingCount = false;
       });
     } catch (_) {
@@ -237,7 +245,7 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
       final viewer = await _viewerContext();
       final cities = <String>{};
       final districts = <String, Set<String>>{};
-      const pageSize = 1000;
+      const pageSize = 500;
       var offset = 0;
       while (true) {
         dynamic query = client
@@ -251,7 +259,7 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
           query = query.eq('created_by', viewer['id']!);
         }
         final rows = List<Map<String, dynamic>>.from(
-          await query.range(offset, offset + pageSize - 1),
+          await query.order('id').range(offset, offset + pageSize - 1),
         );
         for (final row in rows) {
           final city = row['city']?.toString().trim() ?? '';
@@ -262,8 +270,8 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
             districts.putIfAbsent(city, () => <String>{}).add(district);
           }
         }
-        if (rows.length < pageSize) break;
-        offset += pageSize;
+        if (rows.isEmpty) break;
+        offset += rows.length;
       }
       if (!mounted) return;
       final sortedCities = cities.toList()..sort(_trCompare);
@@ -387,24 +395,45 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
                 children: <Widget>[
-                  const Text(
-                    'Tüm müşterilerinizi görüntüleyin ve yönetin.',
-                    style: TextStyle(color: Color(0xFF66778A), fontSize: 13),
-                  ),
-                  const SizedBox(height: 18),
-                  _ActiveCustomersCard(
-                    count: _activeCustomerCount,
-                    loading: _loadingCount,
-                    onShowAll: () async {
-                      _nameSearch.clear();
-                      _phoneSearch.clear();
-                      _city.clear();
-                      _district.clear();
-                      setState(() => _active = true);
-                      await _applyFilters();
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final width = constraints.maxWidth;
+                      final cardWidth = width >= 800 ? (width - 24) / 3 : width;
+                      Future<void> show(bool? active) async {
+                        _nameSearch.clear();
+                        _phoneSearch.clear();
+                        _city.clear();
+                        _district.clear();
+                        setState(() => _active = active);
+                        await _applyFilters();
+                      }
+                      final ready = !_loadingCount && _activeCustomerCount != null && _inactiveCustomerCount != null;
+                      return Wrap(
+                        spacing: 12,
+                        runSpacing: 12,
+                        children: [
+                          SizedBox(width: cardWidth, child: _CustomerMetricCard(
+                            label: 'Aktif Müşteri', count: ready ? _activeCustomerCount : null,
+                            icon: Icons.groups_2_outlined, colors: const [Color(0xFF09A6DC), Color(0xFF195ED2)],
+                            onTap: () => show(true),
+                          )),
+                          if (widget.role != AppRole.technician) ...[
+                            SizedBox(width: cardWidth, child: _CustomerMetricCard(
+                              label: 'Pasif Müşteri', count: ready ? _inactiveCustomerCount : null,
+                              icon: Icons.person_off_outlined, colors: const [Color(0xFFF4A315), Color(0xFFC65D08)],
+                              onTap: () => show(false),
+                            )),
+                            SizedBox(width: cardWidth, child: _CustomerMetricCard(
+                              label: 'Tüm Müşteriler', count: ready ? _activeCustomerCount! + _inactiveCustomerCount! : null,
+                              icon: Icons.people_outline_rounded, colors: const [Color(0xFF9850ED), Color(0xFF6021C9)],
+                              onTap: () => show(null),
+                            )),
+                          ],
+                        ],
+                      );
                     },
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 16),
                   _CustomerFilterBar(
                     nameSearch: _nameSearch,
                     phoneSearch: _phoneSearch,
@@ -435,7 +464,7 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
                   const SizedBox(height: 16),
                   LayoutBuilder(
                     builder: (context, constraints) {
-                      final showPreview = constraints.maxWidth >= 1080;
+                      final showPreview = constraints.maxWidth >= 1800;
                       final listPanel = _CustomerListPanel(
                         state: state,
                         selectedCustomerId: _selectedCustomer?.id,
@@ -502,60 +531,41 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
   }
 }
 
-class _ActiveCustomersCard extends StatelessWidget {
-  const _ActiveCustomersCard({
-    required this.count,
-    required this.loading,
-    required this.onShowAll,
-  });
-
+class _CustomerMetricCard extends StatelessWidget {
+  const _CustomerMetricCard({required this.label, required this.count, required this.icon, required this.colors, required this.onTap});
+  final String label;
   final int? count;
-  final bool loading;
-  final VoidCallback onShowAll;
+  final IconData icon;
+  final List<Color> colors;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      constraints: const BoxConstraints(minHeight: 104),
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFDCE5EC)),
-      ),
-      child: Row(
-        children: <Widget>[
-          Container(
-            width: 58,
-            height: 58,
-            decoration: const BoxDecoration(
-              color: Color(0xFFE1F7F8),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(Icons.groups_2_outlined, color: Color(0xFF0CB6C3), size: 30),
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(14),
+      clipBehavior: Clip.antiAlias,
+      child: Ink(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(colors: colors, begin: Alignment.topLeft, end: Alignment.bottomRight),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
+            child: Row(children: [
+              CircleAvatar(backgroundColor: Colors.white24, foregroundColor: Colors.white, radius: 23, child: Icon(icon)),
+              const SizedBox(width: 14),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
+                const SizedBox(height: 3),
+                Text(count == null ? '—' : _formatInteger(count!), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 28)),
+              ])),
+              const Icon(Icons.chevron_right_rounded, color: Colors.white),
+            ]),
           ),
-          const SizedBox(width: 18),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Text('Aktif Müşteriler', style: TextStyle(color: Color(0xFF66778A), fontWeight: FontWeight.w600)),
-                const SizedBox(height: 2),
-                Text(
-                  loading ? '—' : _formatInteger(count ?? 0),
-                  style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: Color(0xFF102033)),
-                ),
-                const Text('Sistemdeki toplam aktif müşteri', style: TextStyle(color: Color(0xFF66778A), fontSize: 12)),
-              ],
-            ),
-          ),
-          OutlinedButton.icon(
-            onPressed: onShowAll,
-            icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-            label: const Text('Tümünü Görüntüle'),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -612,7 +622,10 @@ class _CustomerFilterBar extends StatelessWidget {
         builder: (context, constraints) {
           final compact = constraints.maxWidth < 1050;
           final fieldWidth = compact ? (constraints.maxWidth - 12) / 2 : 190.0;
-          return Wrap(
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Müşteri arama ve filtreleme', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF12304B))),
+            const SizedBox(height: 16),
+            Wrap(
             spacing: 12,
             runSpacing: 12,
             crossAxisAlignment: WrapCrossAlignment.end,
@@ -704,7 +717,7 @@ class _CustomerFilterBar extends StatelessWidget {
                 ),
               ),
             ],
-          );
+          )]);
         },
       ),
     );
@@ -788,7 +801,7 @@ class _CustomerListPanel extends StatelessWidget {
             child: Row(
               children: <Widget>[
                 Text(
-                  '${customers.length} müşteri',
+                  'Müşteri listesi · ${customers.length}',
                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF334E68)),
                 ),
                 const SizedBox(width: 12),
@@ -934,13 +947,14 @@ class _CustomerTable extends StatelessWidget {
           child: ConstrainedBox(
             constraints: BoxConstraints(minWidth: constraints.maxWidth),
             child: DataTable(
-              showCheckboxColumn: true,
+              showCheckboxColumn: false,
               headingRowHeight: 46,
               dataRowMinHeight: 56,
               dataRowMaxHeight: 64,
               columnSpacing: 28,
               horizontalMargin: 16,
-              headingRowColor: WidgetStateProperty.all(const Color(0xFFF9FBFC)),
+              headingRowColor: WidgetStateProperty.all(const Color(0xFFE7EFF9)),
+              headingTextStyle: const TextStyle(color: Color(0xFF12304B), fontWeight: FontWeight.w700, fontSize: 12),
               columns: const <DataColumn>[
                 DataColumn(label: Text('Müşteri')),
                 DataColumn(label: Text('Telefon')),
@@ -949,10 +963,16 @@ class _CustomerTable extends StatelessWidget {
                 DataColumn(label: Text('Kayıt Tarihi')),
                 DataColumn(label: Text('İşlemler')),
               ],
-              rows: customers.map((customer) {
+              rows: customers.asMap().entries.map((entry) {
+                final customer = entry.value;
                 final isSelected = customer.id == selectedCustomerId;
                 return DataRow(
                   selected: isSelected,
+                  color: WidgetStateProperty.resolveWith((states) {
+                    if (states.contains(WidgetState.selected)) return const Color(0xFFDCEBFC);
+                    if (states.contains(WidgetState.hovered)) return const Color(0xFFE8F1FA);
+                    return entry.key.isEven ? Colors.white : const Color(0xFFF5F9FC);
+                  }),
                   onSelectChanged: (_) => onSelect(customer),
                   cells: <DataCell>[
                     DataCell(
@@ -974,7 +994,17 @@ class _CustomerTable extends StatelessWidget {
                         ],
                       ),
                     ),
-                    DataCell(Text(customer.phone)),
+                    DataCell(Row(mainAxisSize: MainAxisSize.min, children: [
+                      Text(customer.phone, style: const TextStyle(color: Color(0xFF087B89), fontWeight: FontWeight.w800)),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        style: FilledButton.styleFrom(backgroundColor: const Color(0xFF087B56), foregroundColor: Colors.white),
+                        onPressed: customer.phone.trim().isEmpty ? null : () async {
+                          await launchUrl(Uri.parse(customer.whatsappUrl), mode: LaunchMode.externalApplication);
+                        },
+                        child: const Text('WhatsApp'),
+                      ),
+                    ])),
                     DataCell(Text('${customer.city ?? '-'} / ${customer.district ?? '-'}')),
                     DataCell(_StatusBadge(active: customer.isActive)),
                     DataCell(Text(_formatDate(customer.registrationDate ?? customer.createdAt))),
@@ -982,7 +1012,7 @@ class _CustomerTable extends StatelessWidget {
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
-                          IconButton(tooltip: 'Müşteri kartı', onPressed: () => onOpen(customer), icon: const Icon(Icons.visibility_outlined, size: 20)),
+                          OutlinedButton(onPressed: () => onOpen(customer), child: const Text('Detay')),
                           if (canEdit)
                             PopupMenuButton<String>(
                               tooltip: 'İşlemler',
