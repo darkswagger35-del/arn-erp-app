@@ -211,7 +211,9 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
         if (viewer['companyId'] != null && viewer['companyId']!.isNotEmpty) {
           query = query.eq('company_id', viewer['companyId']!);
         }
-        if (viewer['role'] == 'secretary' && viewer['id'] != null) {
+        if (viewer['role'] == 'secretary' &&
+            viewer['companyId'] != 'aa60a640-10f2-45d9-9772-ec42cc2da300' &&
+            viewer['id'] != null) {
           query = query.eq('created_by', viewer['id']!);
         }
         final rows = List<Map<String, dynamic>>.from(
@@ -255,7 +257,9 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
         if (viewer['companyId'] != null && viewer['companyId']!.isNotEmpty) {
           query = query.eq('company_id', viewer['companyId']!);
         }
-        if (viewer['role'] == 'secretary' && viewer['id'] != null) {
+        if (viewer['role'] == 'secretary' &&
+            viewer['companyId'] != 'aa60a640-10f2-45d9-9772-ec42cc2da300' &&
+            viewer['id'] != null) {
           query = query.eq('created_by', viewer['id']!);
         }
         final rows = List<Map<String, dynamic>>.from(
