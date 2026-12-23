@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/auth/app_role.dart';
 import '../../../../core/widgets/service_request_edit_dialog.dart';
@@ -25,6 +26,8 @@ class CustomerDetailScreen extends ConsumerStatefulWidget {
 
 class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   late Future<_CustomerCardData> _cardData;
+  final _notesKey = GlobalKey<SharedCustomerNotesState>();
+  DateTime? _followUpDate;
 
   @override
   void initState() {
@@ -130,7 +133,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
       role: widget.role,
       title: 'Müşteri Kartı',
       actions: [
-        if (customer != null) ...[
+        if (customer != null && widget.role == AppRole.technician) ...[
           if (canCreateService) ...[
             FilledButton.icon(onPressed: () => context.go('${_prefix()}/service-requests/new/${customer.id}'), icon: const Icon(Icons.add), label: const Text('Yeni Servis Talebi')),
             const SizedBox(width: 10),
@@ -149,6 +152,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                     customer,
                     snapshot.data ?? const _CustomerCardData(services: [], devices: [], history: []),
                     canEditCompleted: canEditCompleted,
+                    canEditCustomer: canEditCustomer,
+                    canCreateService: canCreateService,
                   ),
                 ),
     );
@@ -158,6 +163,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     CustomerModel c,
     _CustomerCardData data, {
     required bool canEditCompleted,
+    required bool canEditCustomer,
+    required bool canCreateService,
   }) {
     final legacyHistory =
         data.history.where((item) => item.serviceId == null).toList(growable: false);
@@ -185,7 +192,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     final sharedCard = widget.role != AppRole.technician;
     if (sharedCard) {
       return _sharedCustomerCard(c, data, totalServiceCount, pending, total,
-          lastServiceDate, canEditCompleted);
+          lastServiceDate, canEditCompleted, canEditCustomer, canCreateService);
     }
     return ListView(
       padding: const EdgeInsets.all(22),
@@ -281,123 +288,202 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   Widget _sharedCustomerCard(
     CustomerModel c, _CustomerCardData data, int totalServiceCount,
     int pending, double total, DateTime? lastServiceDate, bool canEditCompleted,
+    bool canEditCustomer, bool canCreateService,
   ) {
-    final history = _serviceHistoryWidgets(data, canEdit: canEditCompleted);
-    final open = _openServiceWidgets(data);
-    final failed = _failedServiceWidgets(data);
-    final hasEmail = c.email?.trim().isNotEmpty == true;
-    final left = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _lastCompletedCard(data),
-      const SizedBox(height: 12),
-      _section('İşlem Geçmişi', Icons.history,
-        history.isEmpty
-          ? const [Padding(padding: EdgeInsets.all(18), child: Text('Henüz tamamlanan işlem yok.'))]
-          : history),
-      if (open.isNotEmpty) ...[
-        const SizedBox(height: 12),
-        _section('Açık Servis Talepleri', Icons.pending_actions_outlined, open),
-      ],
-      if (failed.isNotEmpty) ...[
-        const SizedBox(height: 12),
-        _section('İptal / Yapılamayan İşler', Icons.warning_amber_rounded, failed),
-      ],
-      if (data.devices.isNotEmpty) ...[
-        const SizedBox(height: 12),
-        _section('Kayıtlı Cihazlar', Icons.devices_other_outlined,
-          data.devices.map((d) => ListTile(
-            leading: const Icon(Icons.water_drop_outlined),
-            title: Text((d['brand'] ?? d['device_type'] ?? 'Su Arıtma Cihazı').toString()),
-            subtitle: Text('Model: ${d['model'] ?? '-'} • Seri No: ${d['serial_number'] ?? '-'}'),
-            trailing: _status((d['is_active'] as bool?) ?? true),
-          )).toList()),
-      ],
-    ]);
-    final notes = SharedCustomerNotes(
-      key: ValueKey(widget.customerId),
-      customerId: widget.customerId,
-      companyId: c.companyId ?? '',
-      phone: c.phone,
-      existingNote: c.notes,
-      canWrite: widget.role == AppRole.manager || widget.role == AppRole.admin ||
-          widget.role == AppRole.secretary,
-    );
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(22, 12, 22, 24),
-      children: [
-        Align(alignment: Alignment.centerLeft, child: TextButton.icon(
-          onPressed: () => context.go('${_prefix()}/customers'),
-          icon: const Icon(Icons.arrow_back, size: 18),
-          label: const Text('Müşteriler'),
-        )),
+    final records = [...data.history]..sort((a,b) => b.performedAt.compareTo(a.performedAt));
+    final latest = records.firstOrNull;
+    final maintenance = records.where((r) => r.nextMaintenanceDate != null).firstOrNull;
+    final next = maintenance?.nextMaintenanceDate;
+    final period = (next == null || maintenance == null) ? null :
+        (next.year - maintenance.performedAt.year) * 12 + next.month - maintenance.performedAt.month;
+    final today = DateUtils.dateOnly(DateTime.now());
+    final overdue = next != null && DateUtils.dateOnly(next).isBefore(today);
+    final lastCompleted = data.services.where((r) => r['status'] == 'completed').toList()
+      ..sort((a,b) => (b['completed_at'] ?? b['created_at'] ?? '').toString().compareTo((a['completed_at'] ?? a['created_at'] ?? '').toString()));
+    final lastRequest = lastCompleted.firstOrNull;
+    final requestDate = DateTime.tryParse((lastRequest?['completed_at'] ?? lastRequest?['created_at'] ?? '').toString());
+    final lastItemNames = (lastRequest?['service_items'] as List? ?? const []).whereType<Map>()
+      .map((item) => item['product_name']?.toString() ?? '').where((name) => name.isNotEmpty).join(' + ');
+    final lastProduct = latest != null && (requestDate == null || !requestDate.isAfter(latest.performedAt))
+      ? latest.productName : lastItemNames.isNotEmpty ? lastItemNames : (lastRequest?['planned_product_name']?.toString() ?? latest?.productName ?? '—');
+    final canWrite = widget.role == AppRole.admin || widget.role == AppRole.manager || widget.role == AppRole.secretary;
+    final entries = <_CardTableRow>[];
+    for (final r in data.history.where((r) => r.serviceId == null)) {
+      entries.add(_CardTableRow(r.performedAt, r.productName, r.amount, r.quantity,
+        canEditCompleted ? () => _editHistoryRecord(r) : null));
+    }
+    for (final r in lastCompleted) {
+      final date = DateTime.tryParse((r['completed_at'] ?? r['planned_date'] ?? r['created_at'])?.toString() ?? '');
+      if (date == null) continue;
+      final items = (r['service_items'] as List? ?? const []).whereType<Map>().toList();
+      if (items.isEmpty) {
+        entries.add(_CardTableRow(date, r['planned_product_name']?.toString() ?? _serviceLabel(r['service_type']?.toString()),
+          (r['price'] as num?)?.toDouble() ?? 0, (r['planned_quantity'] as num?)?.toDouble() ?? 1,
+          canEditCompleted ? () => _editServiceRecord(r) : null));
+      } else {
+        for (final item in items) {
+          entries.add(_CardTableRow(date, item['product_name']?.toString() ?? 'Servis işlemi',
+            (item['line_total'] as num?)?.toDouble() ?? 0, (item['quantity'] as num?)?.toDouble() ?? 1,
+            canEditCompleted ? () => _editServiceRecord(r) : null));
+        }
+      }
+    }
+    entries.sort((a,b) => b.date.compareTo(a.date));
+    final grouped = <String,List<_CardTableRow>>{};
+    for (final e in entries) {
+      grouped.putIfAbsent(_dateWithDay(e.date), () => []).add(e);
+    }
+
+    final history = Container(
+      decoration: _box(), padding: const EdgeInsets.all(12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Container(
-          decoration: _box(),
-          padding: const EdgeInsets.all(18),
-          child: LayoutBuilder(builder: (context, constraints) {
-            final identity = Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              CircleAvatar(radius: 28, backgroundColor: const Color(0xFFE0F5F6),
-                child: Text(_initials(c.displayName), style: const TextStyle(
-                  fontSize: 20, color: Color(0xFF087D89), fontWeight: FontWeight.w800))),
-              const SizedBox(width: 14),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Wrap(spacing: 8, runSpacing: 5, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  Text(c.displayName, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800, color: Color(0xFF102033))),
-                  _status(c.isActive),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF2379E5), Color(0xFF1948A8)]),
+            borderRadius: BorderRadius.circular(8)),
+          child: const Text('İşlem geçmişi', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800))),
+        const SizedBox(height: 10),
+        if (entries.isEmpty) const Padding(padding: EdgeInsets.all(12), child: Text('Henüz tamamlanmış işlem yok.')),
+        ...grouped.entries.map((group) => Container(
+          margin: const EdgeInsets.only(bottom: 9),
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFD8E6F5))),
+          child: ExpansionTile(initiallyExpanded: true, tilePadding: const EdgeInsets.symmetric(horizontal: 10),
+            backgroundColor: Colors.white, collapsedBackgroundColor: const Color(0xFFDDEBFF),
+            shape: const Border(), collapsedShape: const Border(),
+            title: Row(children: [
+              Expanded(child: Text(group.key, style: const TextStyle(fontSize: 14, color: Color(0xFF174C96), fontWeight: FontWeight.w800))),
+              Text('${group.value.length} işlem', style: const TextStyle(fontSize: 11, color: Color(0xFF526C8E))),
+            ]),
+            children: [
+              Container(color: const Color(0xFFEDF4FC), padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                child: const Row(children: [
+                  Expanded(flex: 4, child: Text('Ürün', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
+                  Expanded(flex: 2, child: Text('Tutar', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
+                  SizedBox(width: 44, child: Text('Adet', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
+                  SizedBox(width: 42),
+                ])),
+              ...group.value.map((entry) => Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0xFFE7EEF5)))),
+                child: Row(children: [
+                  Expanded(flex: 4, child: Text(entry.title, style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF163F78)))),
+                  Expanded(flex: 2, child: Text(NumberFormat.currency(locale:'tr_TR',symbol:'₺',decimalDigits:entry.amount % 1 == 0 ? 0 : 2).format(entry.amount),
+                    style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF08764B)))),
+                  SizedBox(width: 44, child: Text(entry.quantity.toStringAsFixed(entry.quantity % 1 == 0 ? 0 : 2))),
+                  SizedBox(width: 42, child: entry.edit == null ? null : IconButton(tooltip:'İşlemi düzenle', onPressed: entry.edit, icon: const Icon(Icons.edit_outlined,size:18))),
                 ]),
-                const SizedBox(height: 8),
-                _contactLine(Icons.phone_outlined, c.phone),
-                const SizedBox(height: 6),
-                _contactLine(Icons.location_on_outlined, '${c.city ?? '-'} / ${c.district ?? '-'} · ${c.address}'),
-                if (hasEmail) ...[const SizedBox(height: 6), _contactLine(Icons.email_outlined, c.email!)],
-                const SizedBox(height: 8),
-                Text('Kayıt: ${_date(c.registrationDate ?? c.createdAt)}', style: const TextStyle(fontSize: 12, color: Color(0xFF65778A))),
-              ])),
-            ]);
-            final stats = Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(color: const Color(0xFFF4F8FA), borderRadius: BorderRadius.circular(10)),
-              child: Wrap(spacing: 20, runSpacing: 14, children: [
-                _smallStat('Tamamlanan', '$totalServiceCount'),
-                _smallStat('Bekleyen', '$pending'),
-                _smallStat('Toplam tutar', NumberFormat.currency(locale: 'tr_TR', symbol: '₺').format(total)),
-                _smallStat('Son servis', _date(lastServiceDate)),
-              ]),
-            );
-            return constraints.maxWidth >= 800
-              ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Expanded(flex: 6, child: identity), const SizedBox(width: 20),
-                  Expanded(flex: 4, child: stats),
-                ])
-              : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [identity, const SizedBox(height: 14), stats]);
-          }),
-        ),
-        const SizedBox(height: 14),
-        LayoutBuilder(builder: (context, constraints) {
-          return constraints.maxWidth >= 850
-            ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Expanded(flex: 6, child: left),
-                const SizedBox(width: 14),
-                Expanded(flex: 5, child: notes),
-              ])
-            : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [notes, const SizedBox(height: 14), left]);
-        }),
-      ],
+              )),
+            ]),
+        )),
+        if (canEditCustomer && canEditCompleted) OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(backgroundColor: const Color(0xFFE5EFFF), foregroundColor: const Color(0xFF174C96),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
+          onPressed: () => context.go('${_prefix()}/customers/${c.id}/edit'),
+          icon: const Icon(Icons.add, size: 18), label: const Text('Tamamlanmış işlem ekle / düzenle')),
+      ]),
     );
+    final openRows = data.services.where((r) => const {'pending','assigned','in_progress'}.contains(r['status'])).toList();
+    final open = <Widget>[
+      if (openRows.isNotEmpty)
+        Container(color: const Color(0xFFEDF4FC), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: const Row(children: [
+            Expanded(flex: 2, child: Text('Tarih', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
+            Expanded(flex: 3, child: Text('Ürün', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
+            Expanded(flex: 2, child: Text('Durum', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
+            Expanded(flex: 2, child: Text('İşi alan', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
+            SizedBox(width: 38),
+          ])),
+      ...openRows.map((r) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0xFFE7EEF5)))),
+        child: Row(children: [
+          Expanded(flex: 2, child: Text(_date(DateTime.tryParse((r['planned_date'] ?? r['created_at'])?.toString() ?? '')), style: const TextStyle(fontSize: 12))),
+          Expanded(flex: 3, child: Text(r['planned_product_name']?.toString() ?? _serviceLabel(r['service_type']?.toString()), style: const TextStyle(fontWeight: FontWeight.w700))),
+          Expanded(flex: 2, child: Text(switch(r['status']) {'assigned' => 'Atandı', 'in_progress' => 'Sürüyor', _ => 'Bekliyor'}, style: const TextStyle(fontSize: 12))),
+          Expanded(flex: 2, child: Text(r['created_by_name_snapshot']?.toString() ?? '—', style: const TextStyle(fontSize: 12))),
+          SizedBox(width: 38, child: canEditCompleted ? IconButton(tooltip: 'Randevuyu düzenle', onPressed: () => _editServiceRecord(r), icon: const Icon(Icons.edit_outlined, size: 17)) : null),
+        ]),
+      )),
+    ];
+    final failed = _failedServiceWidgets(data);
+    final right = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _section('Alınan işler / randevular', Icons.event_outlined,
+        open.isEmpty ? const [Padding(padding: EdgeInsets.all(14), child: Text('Aktif randevu bulunmuyor.'))] : open),
+      if (failed.isNotEmpty) ...[const SizedBox(height: 12),
+        _section('İptal / yapılamayan işler', Icons.warning_amber_rounded, failed)],
+      if (data.devices.isNotEmpty) ...[const SizedBox(height: 12),
+        _section('Kayıtlı cihazlar', Icons.devices_other_outlined, data.devices.map((d) => ListTile(
+          title: Text((d['brand'] ?? d['device_type'] ?? 'Su Arıtma Cihazı').toString()),
+          subtitle: Text('Model: ${d['model'] ?? '-'} • Seri No: ${d['serial_number'] ?? '-'}'))).toList())],
+    ]);
+    final tiles = [
+      _detailTile('Adres', '${c.city ?? ''} / ${c.district ?? ''} · ${c.address}', const Color(0xFFEDF4FD)),
+      _detailTile('Alternatif telefon', c.alternativePhone?.trim().isNotEmpty == true ? c.alternativePhone! : '—', const Color(0xFFEDF4FD)),
+      _detailTile('Son ürün', lastProduct, const Color(0xFFEAF9F2)),
+      _detailTile('Son bakım / işlem', _date(lastServiceDate), const Color(0xFFEAF9F2)),
+      _detailTile('Sonraki bakım', next == null ? '—' : '${_date(next)}${overdue ? ' · Gecikmiş' : ''}', const Color(0xFFFFF0D8), color: const Color(0xFF8A4A06)),
+      _detailTile('Özel arama tarihi', _followUpDate == null ? '—' : _date(_followUpDate), const Color(0xFFF1EDFB), color: const Color(0xFF6550A5)),
+      _detailTile('Bakım periyodu', period != null && period > 0 ? '$period ay' : '—', const Color(0xFFEDF4FD)),
+      _detailTile('Toplam tamamlanan tutar', NumberFormat.currency(locale:'tr_TR',symbol:'₺').format(total), const Color(0xFFEDF4FD)),
+    ];
+    return ListView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 24), children: [
+      Container(decoration: _box(), padding: const EdgeInsets.all(15), child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        LayoutBuilder(builder: (context, size) {
+          final person = Row(mainAxisSize: MainAxisSize.min, children: [
+            CircleAvatar(radius: 27, backgroundColor: const Color(0xFF2671D5), child: Text(_initials(c.displayName),
+              style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800))),
+            const SizedBox(width: 11),
+            Flexible(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(c.displayName, style: const TextStyle(fontSize: 25, fontWeight: FontWeight.w900, color: Color(0xFF102D46))),
+              Text('${c.district ?? '—'} · Kayıt: ${_date(c.registrationDate ?? c.createdAt)}', style: const TextStyle(fontSize: 12,color: Color(0xFF65778A))),
+            ])),
+          ]);
+          final actions = Wrap(spacing: 7, runSpacing: 7, alignment: WrapAlignment.end, children: [
+            if (canWrite && c.phone.trim().isNotEmpty) FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1766D3)),
+              onPressed: () => _notesKey.currentState?.callCustomer(),
+              icon: const Icon(Icons.phone, size: 17), label: Text(c.phone)),
+            if (c.phone.trim().isNotEmpty) OutlinedButton.icon(
+              onPressed: () async {
+                final ok = await launchUrl(Uri.parse(c.whatsappUrl), mode: LaunchMode.externalApplication);
+                if (!ok && mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('WhatsApp açılamadı.')));
+              }, icon: const Icon(Icons.chat_outlined, size: 17), label: const Text('WhatsApp')),
+            OutlinedButton.icon(onPressed: () => context.go('${_prefix()}/customers'), icon: const Icon(Icons.arrow_back, size: 17), label: const Text('Tüm müşteriler')),
+            if (canEditCustomer) OutlinedButton(onPressed: () => context.go('${_prefix()}/customers/${c.id}/edit'), child: const Text('Müşteriyi düzenle')),
+            if (canCreateService) FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: const Color(0xFF13996C)),
+              onPressed: () => context.go('${_prefix()}/service-requests/new/${c.id}'), icon: const Icon(Icons.add), label: const Text('Yeni iş al')),
+          ]);
+          return size.maxWidth >= 1100 ? Row(children: [Expanded(flex: 3,child:person), Expanded(flex: 7,child:actions)])
+            : Column(crossAxisAlignment: CrossAxisAlignment.start, children:[person,const SizedBox(height:12),actions]);
+        }),
+        const SizedBox(height: 16),
+        LayoutBuilder(builder: (context, size) {
+          final count = size.maxWidth >= 1000 ? 4 : size.maxWidth >= 470 ? 2 : 1;
+          final width = (size.maxWidth - (count - 1) * 9) / count;
+          return Wrap(spacing: 9, runSpacing: 9, children: tiles.map((t) => SizedBox(width: width, child: t)).toList());
+        }),
+      ])),
+      const SizedBox(height: 12),
+      SharedCustomerNotes(
+        key: _notesKey, customerId: widget.customerId, companyId: c.companyId ?? '',
+        phone: c.phone, existingNote: c.notes, canWrite: canWrite,
+        leftBelow: history, rightBelow: right,
+        onFollowUp: (value) { if (mounted && _followUpDate != value) setState(() => _followUpDate = value); },
+      ),
+    ]);
   }
 
-  Widget _contactLine(IconData icon, String value) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [Icon(icon, size: 17, color: const Color(0xFF65778A)),
-      const SizedBox(width: 8), Expanded(child: Text(value, style: const TextStyle(color: Color(0xFF33465A))))],
-  );
-
-  Widget _smallStat(String label, String value) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Text(label, style: const TextStyle(fontSize: 12, color: Color(0xFF65778A))),
-      const SizedBox(height: 4),
-      Text(value, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF102033))),
-    ],
+  Widget _detailTile(String label, String value, Color background, {Color color = const Color(0xFF102D46)}) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    constraints: const BoxConstraints(minHeight: 65),
+    decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(9),
+      border: Border.all(color: const Color(0xFFE0E9F4))),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label, style: const TextStyle(fontSize: 11, color: Color(0xFF526C8E))),
+      const SizedBox(height: 5), Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: color)),
+    ]),
   );
 
   Widget _lastCompletedCard(_CustomerCardData data) {
@@ -1058,3 +1144,13 @@ class _CustomerHistoryEntry {
   final Map<String, dynamic>? serviceRecord;
 }
 
+
+
+class _CardTableRow {
+  const _CardTableRow(this.date, this.title, this.amount, this.quantity, this.edit);
+  final DateTime date;
+  final String title;
+  final double amount;
+  final double quantity;
+  final VoidCallback? edit;
+}
