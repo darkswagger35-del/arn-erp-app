@@ -188,7 +188,7 @@ class CustomerMaintenanceRecord {
     final rawName = (imported ? map['product_name']?.toString() : null) ??
         product['name']?.toString() ?? map['product_name']?.toString() ??
         item['product_name']?.toString() ?? 'Servis işlemi';
-    final displayName = imported ? legacyProductName(rawName) : rawName;
+    final displayName = imported ? legacyProductName(rawName, notes: rawNotes) : rawName;
     final importedAmount = imported && displayName.startsWith('Dijital Tam Takım')
         ? 2500.0 : legacyImportedAmount(rawNotes);
     return CustomerMaintenanceRecord(
