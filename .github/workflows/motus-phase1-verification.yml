@@ -1,0 +1,17 @@
+name: Motus Phase 1 Flutter verification
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.44.0'
+      - run: flutter pub get
+      - run: flutter test test/legacy_customer_import_test.dart
+      - run: flutter build web --release
