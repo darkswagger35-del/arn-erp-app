@@ -152,9 +152,11 @@ class CustomerRepositoryImpl implements CustomerRepository {
           .filter('deleted_at', 'is', null);
 
       if (role == 'secretary') {
-        // Sekreter yalnızca kendi oluşturduğu müşterileri görür; aktif/pasif
-        // filtresi de yönetici ekranındakiyle aynı şekilde uygulanır.
-        filterQuery = filterQuery.eq('created_by', profile['id']);
+        // ARN sekreterleri şirketin ortak müşteri havuzunu kullanır.
+        // Diğer firmaların mevcut filtre davranışı korunur.
+        if (companyId != 'aa60a640-10f2-45d9-9772-ec42cc2da300') {
+          filterQuery = filterQuery.eq('created_by', profile['id']);
+        }
         if (isActive != null) {
           filterQuery = filterQuery.eq('is_active', isActive);
         }
