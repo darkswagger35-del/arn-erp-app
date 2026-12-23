@@ -183,6 +183,10 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     final totalServiceCount = completedServiceRows.length + legacyHistory.length;
     final lastServiceDate = _latestServiceDate(data);
     final sharedCard = widget.role != AppRole.technician;
+    if (sharedCard) {
+      return _sharedCustomerCard(c, data, totalServiceCount, pending, total,
+          lastServiceDate, canEditCompleted);
+    }
     return ListView(
       padding: const EdgeInsets.all(22),
       children: [
@@ -223,19 +227,6 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           }),
         ),
         const SizedBox(height: 16),
-        if (sharedCard) ...[
-          _lastCompletedCard(data),
-          const SizedBox(height: 16),
-          SharedCustomerNotes(
-            key: ValueKey(widget.customerId),
-            customerId: widget.customerId,
-            companyId: c.companyId ?? '',
-            phone: c.phone,
-            existingNote: c.notes,
-            canWrite: widget.role == AppRole.manager || widget.role == AppRole.secretary,
-          ),
-          const SizedBox(height: 16),
-        ],
         GridView.count(
           crossAxisCount: MediaQuery.sizeOf(context).width < 900 ? 2 : 5,
           shrinkWrap: true,
@@ -286,6 +277,128 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     );
   }
 
+
+  Widget _sharedCustomerCard(
+    CustomerModel c, _CustomerCardData data, int totalServiceCount,
+    int pending, double total, DateTime? lastServiceDate, bool canEditCompleted,
+  ) {
+    final history = _serviceHistoryWidgets(data, canEdit: canEditCompleted);
+    final open = _openServiceWidgets(data);
+    final failed = _failedServiceWidgets(data);
+    final hasEmail = c.email?.trim().isNotEmpty == true;
+    final left = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _lastCompletedCard(data),
+      const SizedBox(height: 12),
+      _section('İşlem Geçmişi', Icons.history,
+        history.isEmpty
+          ? const [Padding(padding: EdgeInsets.all(18), child: Text('Henüz tamamlanan işlem yok.'))]
+          : history),
+      if (open.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        _section('Açık Servis Talepleri', Icons.pending_actions_outlined, open),
+      ],
+      if (failed.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        _section('İptal / Yapılamayan İşler', Icons.warning_amber_rounded, failed),
+      ],
+      if (data.devices.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        _section('Kayıtlı Cihazlar', Icons.devices_other_outlined,
+          data.devices.map((d) => ListTile(
+            leading: const Icon(Icons.water_drop_outlined),
+            title: Text((d['brand'] ?? d['device_type'] ?? 'Su Arıtma Cihazı').toString()),
+            subtitle: Text('Model: ${d['model'] ?? '-'} • Seri No: ${d['serial_number'] ?? '-'}'),
+            trailing: _status((d['is_active'] as bool?) ?? true),
+          )).toList()),
+      ],
+    ]);
+    final notes = SharedCustomerNotes(
+      key: ValueKey(widget.customerId),
+      customerId: widget.customerId,
+      companyId: c.companyId ?? '',
+      phone: c.phone,
+      existingNote: c.notes,
+      canWrite: widget.role == AppRole.manager || widget.role == AppRole.admin ||
+          widget.role == AppRole.secretary,
+    );
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(22, 12, 22, 24),
+      children: [
+        Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+          onPressed: () => context.go('${_prefix()}/customers'),
+          icon: const Icon(Icons.arrow_back, size: 18),
+          label: const Text('Müşteriler'),
+        )),
+        Container(
+          decoration: _box(),
+          padding: const EdgeInsets.all(18),
+          child: LayoutBuilder(builder: (context, constraints) {
+            final identity = Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              CircleAvatar(radius: 28, backgroundColor: const Color(0xFFE0F5F6),
+                child: Text(_initials(c.displayName), style: const TextStyle(
+                  fontSize: 20, color: Color(0xFF087D89), fontWeight: FontWeight.w800))),
+              const SizedBox(width: 14),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Wrap(spacing: 8, runSpacing: 5, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  Text(c.displayName, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800, color: Color(0xFF102033))),
+                  _status(c.isActive),
+                ]),
+                const SizedBox(height: 8),
+                _contactLine(Icons.phone_outlined, c.phone),
+                const SizedBox(height: 6),
+                _contactLine(Icons.location_on_outlined, '${c.city ?? '-'} / ${c.district ?? '-'} · ${c.address}'),
+                if (hasEmail) ...[const SizedBox(height: 6), _contactLine(Icons.email_outlined, c.email!)],
+                const SizedBox(height: 8),
+                Text('Kayıt: ${_date(c.registrationDate ?? c.createdAt)}', style: const TextStyle(fontSize: 12, color: Color(0xFF65778A))),
+              ])),
+            ]);
+            final stats = Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: const Color(0xFFF4F8FA), borderRadius: BorderRadius.circular(10)),
+              child: Wrap(spacing: 20, runSpacing: 14, children: [
+                _smallStat('Tamamlanan', '$totalServiceCount'),
+                _smallStat('Bekleyen', '$pending'),
+                _smallStat('Toplam tutar', NumberFormat.currency(locale: 'tr_TR', symbol: '₺').format(total)),
+                _smallStat('Son servis', _date(lastServiceDate)),
+              ]),
+            );
+            return constraints.maxWidth >= 800
+              ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(flex: 6, child: identity), const SizedBox(width: 20),
+                  Expanded(flex: 4, child: stats),
+                ])
+              : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [identity, const SizedBox(height: 14), stats]);
+          }),
+        ),
+        const SizedBox(height: 14),
+        LayoutBuilder(builder: (context, constraints) {
+          return constraints.maxWidth >= 850
+            ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(flex: 6, child: left),
+                const SizedBox(width: 14),
+                Expanded(flex: 5, child: notes),
+              ])
+            : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [notes, const SizedBox(height: 14), left]);
+        }),
+      ],
+    );
+  }
+
+  Widget _contactLine(IconData icon, String value) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [Icon(icon, size: 17, color: const Color(0xFF65778A)),
+      const SizedBox(width: 8), Expanded(child: Text(value, style: const TextStyle(color: Color(0xFF33465A))))],
+  );
+
+  Widget _smallStat(String label, String value) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(label, style: const TextStyle(fontSize: 12, color: Color(0xFF65778A))),
+      const SizedBox(height: 4),
+      Text(value, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF102033))),
+    ],
+  );
 
   Widget _lastCompletedCard(_CustomerCardData data) {
     final entries = <(DateTime, String, double)>[];
@@ -340,7 +453,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     for (final row in data.services.where((row) => row['status']?.toString() == 'completed')) {
       final status = row['status']?.toString() ?? '';
       final date = DateTime.tryParse(
-            (row['planned_date'] ?? row['created_at'])?.toString() ?? '',
+            (row['completed_at'] ?? row['planned_date'] ?? row['created_at'])?.toString() ?? '',
           ) ??
           DateTime.fromMillisecondsSinceEpoch(0);
       final completionNote = row['completion_note']?.toString().trim() ?? '';
@@ -427,7 +540,9 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           entry.title,
           style: const TextStyle(fontWeight: FontWeight.w800),
         ),
-        subtitle: entry.subtitle.isEmpty ? null : Text(entry.subtitle),
+        subtitle: widget.role == AppRole.technician
+            ? (entry.subtitle.isEmpty ? null : Text(entry.subtitle))
+            : Text(_dateWithDay(entry.date), style: const TextStyle(fontSize: 12, color: Color(0xFF65778A))),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -435,7 +550,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(_dateWithDay(entry.date)),
+                if (widget.role == AppRole.technician) Text(_dateWithDay(entry.date)),
                 if (amountText != null)
                   Text(
                     amountText,
@@ -875,7 +990,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   }
 
   BoxDecoration _box() => BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFE1EAF0)));
-  Widget _section(String title, IconData icon, List<Widget> children) => Container(decoration: _box(), child: Column(children: [Padding(padding: const EdgeInsets.all(18), child: Row(children: [Icon(icon, color: const Color(0xFF0DB6C1)), const SizedBox(width: 8), Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900))])), const Divider(height: 1), ...children]));
+  Widget _section(String title, IconData icon, List<Widget> children) => Container(decoration: _box(), child: Column(children: [Padding(padding: const EdgeInsets.all(18), child: Row(children: [Icon(icon, color: const Color(0xFF0DB6C1)), const SizedBox(width: 8), Expanded(child: Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)))])), const Divider(height: 1), ...children]));
   Widget _metric(String l, String v, IconData i, Color c) => Container(padding: const EdgeInsets.all(15), decoration: _box(), child: Row(children: [CircleAvatar(backgroundColor: c.withOpacity(.12), child: Icon(i, color: c)), const SizedBox(width: 10), Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [Text(l, style: const TextStyle(color: Colors.grey, fontSize: 12)), Text(v, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900))]))]));
   Widget _info(IconData i, String t) => SizedBox(width: 250, child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Icon(i, size: 20, color: const Color(0xFF65778A)), const SizedBox(width: 8), Expanded(child: Text(t))]));
   Widget _line(String l, String v) => Padding(padding: const EdgeInsets.symmetric(vertical: 7), child: Row(children: [Expanded(child: Text(l, style: const TextStyle(color: Colors.grey))), Text(v, style: const TextStyle(fontWeight: FontWeight.w800))]));
@@ -942,3 +1057,4 @@ class _CustomerHistoryEntry {
   final CustomerMaintenanceRecord? historyRecord;
   final Map<String, dynamic>? serviceRecord;
 }
+
