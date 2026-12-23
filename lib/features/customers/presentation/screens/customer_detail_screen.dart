@@ -11,6 +11,8 @@ import '../../../settings/data/company_app_settings.dart';
 import '../../data/models/customer_model.dart';
 import '../providers/customer_providers.dart';
 import 'customer_module_shell.dart';
+import 'shared_customer_notes.dart';
+import '../../../maintenance/data/legacy_customer_import.dart';
 
 class CustomerDetailScreen extends ConsumerStatefulWidget {
   const CustomerDetailScreen({super.key, required this.role, required this.customerId});
@@ -44,7 +46,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
       final rows = await client
           .from('service_requests')
           .select(
-            'id, service_type, status, price, planned_date, created_at, updated_at, description, completion_note, cancellation_reason, technician_unavailable_reason, technician_unavailable_note, planned_product_id, planned_product_name, planned_quantity, planned_unit_price, assigned_technician_id, assigned_technician_name_snapshot, service_items(product_name, quantity, unit_price, line_total)',
+            'id, service_type, status, price, planned_date, completed_at, created_at, updated_at, created_by_name_snapshot, description, completion_note, cancellation_reason, technician_unavailable_reason, technician_unavailable_note, planned_product_id, planned_product_name, planned_quantity, planned_unit_price, assigned_technician_id, assigned_technician_name_snapshot, service_items(product_name, quantity, unit_price, line_total)',
           )
           .eq('customer_id', widget.customerId)
           .order('created_at', ascending: false)
@@ -180,6 +182,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     final total = requestTotal + historyTotal;
     final totalServiceCount = completedServiceRows.length + legacyHistory.length;
     final lastServiceDate = _latestServiceDate(data);
+    final sharedCard = widget.role != AppRole.technician;
     return ListView(
       padding: const EdgeInsets.all(22),
       children: [
@@ -200,7 +203,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                   _info(Icons.phone_outlined, c.phone),
                   _info(Icons.email_outlined, c.email ?? '-'),
                   _info(Icons.location_on_outlined, '${c.city ?? '-'} / ${c.district ?? '-'}\n${c.address}'),
-                  _info(Icons.notes_outlined, c.notes?.trim().isNotEmpty == true ? c.notes! : 'Not eklenmemiş'),
+                  if (!sharedCard) _info(Icons.notes_outlined, c.notes?.trim().isNotEmpty == true ? c.notes! : 'Not eklenmemiş'),
                 ]),
               ])),
             ]);
@@ -220,6 +223,19 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           }),
         ),
         const SizedBox(height: 16),
+        if (sharedCard) ...[
+          _lastCompletedCard(data),
+          const SizedBox(height: 16),
+          SharedCustomerNotes(
+            key: ValueKey(widget.customerId),
+            customerId: widget.customerId,
+            companyId: c.companyId ?? '',
+            phone: c.phone,
+            existingNote: c.notes,
+            canWrite: widget.role == AppRole.manager || widget.role == AppRole.secretary,
+          ),
+          const SizedBox(height: 16),
+        ],
         GridView.count(
           crossAxisCount: MediaQuery.sizeOf(context).width < 900 ? 2 : 5,
           shrinkWrap: true,
@@ -263,7 +279,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
             ],
           ]);
           return narrow
-              ? Column(children: [devices, const SizedBox(height: 16), serviceTracking])
+              ? Column(children: sharedCard ? [serviceTracking, const SizedBox(height: 16), devices] : [devices, const SizedBox(height: 16), serviceTracking])
               : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: devices), const SizedBox(width: 16), Expanded(child: serviceTracking)]);
         }),
       ],
@@ -271,10 +287,37 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   }
 
 
+  Widget _lastCompletedCard(_CustomerCardData data) {
+    final entries = <(DateTime, String, double)>[];
+    for (final row in data.services.where((row) => row['status'] == 'completed')) {
+      final date = DateTime.tryParse((row['completed_at'] ?? row['planned_date'] ?? row['created_at'])?.toString() ?? '');
+      if (date == null) continue;
+      final names = (row['service_items'] as List? ?? const []).whereType<Map>()
+          .map((item) => item['product_name']?.toString() ?? '').where((name) => name.isNotEmpty).join(' + ');
+      entries.add((date, names.isEmpty ? (row['planned_product_name']?.toString() ?? _serviceLabel(row['service_type']?.toString())) : names,
+          (row['price'] as num?)?.toDouble() ?? 0));
+    }
+    for (final row in data.history.where((row) => row.serviceId == null)) {
+      entries.add((row.performedAt, row.productName, row.amount));
+    }
+    entries.sort((a, b) => b.$1.compareTo(a.$1));
+    return _section('Son Yapılan İşlem', Icons.history, [
+      if (entries.isEmpty)
+        const Padding(padding: EdgeInsets.all(18), child: Text('Tamamlanan işlem bulunamadı.'))
+      else
+        ListTile(title: Text(entries.first.$2, style: const TextStyle(fontWeight: FontWeight.w800)),
+          subtitle: Text(_dateWithDay(entries.first.$1)),
+          trailing: Text(entries.first.$3 > 0 ? NumberFormat.currency(locale: 'tr_TR', symbol: '₺').format(entries.first.$3) : '—',
+            style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF19A764), fontSize: 17))),
+    ]);
+  }
+
+  String _dateWithDay(DateTime? date) => date == null ? '-' : DateFormat('dd.MM.yyyy · EEEE', 'tr_TR').format(date.toLocal());
+
   DateTime? _latestServiceDate(_CustomerCardData data) {
     final dates = <DateTime>[];
     for (final row in data.services.where((row) => row['status']?.toString() == 'completed')) {
-      final value = row['planned_date'] ?? row['created_at'];
+      final value = row['completed_at'] ?? row['planned_date'] ?? row['created_at'];
       final parsed = DateTime.tryParse(value?.toString() ?? '');
       if (parsed != null) dates.add(parsed);
     }
@@ -327,7 +370,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
       entries.add(
         _CustomerHistoryEntry(
           date: date,
-          title: _serviceLabel(row['service_type']?.toString()),
+          title: productText.isNotEmpty ? productText : (row['planned_product_name']?.toString() ?? _serviceLabel(row['service_type']?.toString())),
           subtitle: details.isEmpty ? 'Açıklama yok' : details.join(' • '),
           amount: (row['price'] as num?)?.toDouble() ?? 0,
           completed: status == 'completed',
@@ -346,7 +389,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           row.secretaryName ??
           row.assignedUserName;
       final details = <String>[
-        if (row.notes?.trim().isNotEmpty == true) row.notes!.trim(),
+        if (customerFacingNote(row.notes)?.trim().isNotEmpty == true) customerFacingNote(row.notes)!.trim(),
         if (staff?.trim().isNotEmpty == true) 'Personel: ${staff!.trim()}',
         if (row.quantity != 1) 'Adet: ${row.quantity.toStringAsFixed(row.quantity % 1 == 0 ? 0 : 2)}',
       ];
@@ -354,7 +397,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
         _CustomerHistoryEntry(
           date: row.performedAt,
           title: row.productName,
-          subtitle: details.isEmpty ? 'Eski işlem kaydı' : details.join(' • '),
+          subtitle: details.join(' • '),
           amount: row.amount,
           completed: true,
           source: 'Excel / Eski Kayıt',
@@ -384,8 +427,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           entry.title,
           style: const TextStyle(fontWeight: FontWeight.w800),
         ),
-        subtitle: Text('${entry.subtitle}\n${entry.source}'),
-        isThreeLine: true,
+        subtitle: entry.subtitle.isEmpty ? null : Text(entry.subtitle),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -393,7 +435,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(_date(entry.date)),
+                Text(_dateWithDay(entry.date)),
                 if (amountText != null)
                   Text(
                     amountText,
