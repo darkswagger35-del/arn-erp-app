@@ -35,18 +35,20 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
   final _formKey = GlobalKey<FormState>();
   late Future<List<Map<String, dynamic>>> _notes;
   bool _busy = false;
+  bool _blocked = false;
+  bool _blockLoaded = false;
   String? _outcome;
   DateTime? _followUp;
   SupabaseClient get _client => Supabase.instance.client;
 
   @override
-  void initState() { super.initState(); _notes = _load(); }
+  void initState() { super.initState(); _notes = _load(); _loadBlock(); }
   @override
   void didUpdateWidget(covariant SharedCustomerNotes oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.customerId != widget.customerId || oldWidget.companyId != widget.companyId) {
       _input.clear(); _outcome = null; _followUp = null;
-      _notes = _load();
+      _notes = _load(); _blocked = false; _blockLoaded = false; _loadBlock();
     }
   }
   @override
@@ -60,7 +62,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
     while (true) {
       final page = List<Map<String,dynamic>>.from(await _client
           .from('motus_customer_notes')
-          .select('id,kind,body,author_name,created_at,outcome,follow_up_date')
+          .select('id,kind,body,author_name,created_at,outcome,follow_up_date,edited_at')
           .eq('company_id', company).eq('customer_id', customer)
           .order('created_at', ascending: false).order('id', ascending: false)
           .range(rows.length, rows.length + 99));
@@ -79,6 +81,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
 
   Future<void> _save({bool call = false}) async {
     if (_busy || !widget.canWrite || widget.companyId.isEmpty) return;
+    if (call && (!_blockLoaded || _blocked)) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Kara liste durumunu kontrol edin.'))); return; }
     final value = _input.text.trim();
     if (!call && !_formKey.currentState!.validate()) return;
     if (!call && value.isEmpty && _outcome == null) return;
@@ -117,6 +120,69 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
     }
   }
 
+  Future<void> _loadBlock() async {
+    final customer = widget.customerId;
+    final company = widget.companyId;
+    try {
+      final row = await _client.from('motus_customer_blacklist').select('reason').eq('company_id', company).eq('customer_id', customer).maybeSingle().timeout(const Duration(seconds: 8));
+      if (mounted && widget.customerId == customer && widget.companyId == company) setState(() { _blocked = row != null; _blockLoaded = true; });
+    } catch (_) { if (mounted) setState(() => _blockLoaded = false); }
+  }
+
+  Future<void> _toggleBlock() async {
+    final ctrl = TextEditingController();
+    final wasBlocked = _blocked;
+    final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: Text(wasBlocked ? 'Kara listeden çıkar' : 'Kara listeye al'),
+      content: wasBlocked ? const Text('Müşteri tekrar arama ve bakım listelerine dahil olabilir.') : TextField(controller: ctrl, maxLength: 500, decoration: const InputDecoration(labelText: 'Sebep', hintText: 'Müşteri aranmak istemiyor')),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Vazgeç')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Onayla'))]));
+    final reason = ctrl.text.trim();
+    ctrl.dispose();
+    if (confirmed != true || !mounted) return;
+    try {
+      if (wasBlocked) {
+        await _client.from('motus_customer_blacklist').delete().eq('company_id', widget.companyId).eq('customer_id', widget.customerId);
+      } else {
+        await _client.from('motus_customer_blacklist').insert({'company_id':widget.companyId,'customer_id':widget.customerId,'reason':reason.isEmpty ? 'Aranmayacak' : reason});
+      }
+      await _loadBlock();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(wasBlocked ? 'Kara listeden çıkarıldı.' : 'Kara listeye alındı.')));
+    } catch (_) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Kara liste işlemi kaydedilemedi.'))); }
+  }
+
+  Future<void> _editNote(Map<String,dynamic> row) async {
+    final ctrl = TextEditingController(text: row['body']?.toString() ?? '');
+    String? outcome = row['outcome']?.toString();
+    DateTime? follow = DateTime.tryParse(row['follow_up_date']?.toString() ?? '');
+    final key = GlobalKey<FormState>();
+    final saved = await showDialog<bool>(context: context,builder: (ctx) => StatefulBuilder(builder:(ctx, update) => AlertDialog(
+      title: const Text('Arama kaydını düzenle'),
+      content: SizedBox(width: 480, child: Form(key:key, child: Column(mainAxisSize:MainAxisSize.min,children:[
+        DropdownButtonFormField<String>(value: outcome ?? '', isExpanded:true, decoration:const InputDecoration(labelText:'Arama sonucu'),
+          items:[const DropdownMenuItem(value:'',child:Text('Sadece not')), ..._outcomes.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value)))],
+          onChanged:(v)=>update(() { outcome = v == '' ? null : v; if (outcome == null || outcome == 'wrong_number' || outcome == 'do_not_call') follow=null; })),
+        const SizedBox(height:12),
+        Row(children:[Expanded(child:OutlinedButton.icon(icon:const Icon(Icons.calendar_today),label:Text(follow == null ? 'Tekrar arama tarihi' : DateFormat('dd.MM.yyyy').format(follow!)),
+          onPressed:outcome == null || outcome == 'wrong_number' || outcome == 'do_not_call' ? null : () async {
+            final picked=await showDatePicker(context:ctx,initialDate:follow ?? DateTime.now(),firstDate:DateTime(2020),lastDate:DateTime(2100));
+            if(picked!=null) update(()=>follow=picked);
+          })), if(follow!=null) IconButton(onPressed:()=>update(()=>follow=null),icon:const Icon(Icons.close))]),
+        const SizedBox(height:12),
+        TextFormField(controller:ctrl,minLines:2,maxLines:4,maxLength:2000,decoration:const InputDecoration(labelText:'Not'),
+          validator:(v)=>(v?.trim().isEmpty ?? true) && outcome==null ? 'Not veya sonuç gerekli' : null),
+      ]))),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Vazgeç')),
+        FilledButton(onPressed:(){ if(!key.currentState!.validate()) return; if(outcome=='later' && follow==null) {ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Tekrar arama tarihi seçin.')));return;} Navigator.pop(ctx,true);},child:const Text('Kaydet'))],
+    )));
+    final value=ctrl.text.trim(); ctrl.dispose();
+    if(saved!=true || !mounted) return;
+    try {
+      await _client.from('motus_customer_notes').update({'body':value.isEmpty ? _outcomes[outcome] : value,'outcome':outcome,'follow_up_date':follow==null?null:DateFormat('yyyy-MM-dd').format(follow!)}).eq('id',row['id']).eq('company_id',widget.companyId).eq('customer_id',widget.customerId).select('id').single();
+      if(mounted) setState(()=>_notes=_load());
+    } catch (_) {if(mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Arama kaydı düzenlenemedi.')));}
+  }
+
   bool get _canPickDate => _outcome != null && _outcome != 'wrong_number' && _outcome != 'do_not_call';
   List<String> get _legacyLines => (widget.existingNote ?? '')
       .split(RegExp(r'[\r\n]+'))
@@ -136,7 +202,8 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
 
   Widget _composer() => _panel(Form(key: _formKey, child: Column(
     crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _heading('Arama sonucu ve not'),
+      Row(children:[Expanded(child:_heading('Arama sonucu ve not')), if(_blockLoaded) OutlinedButton.icon(onPressed:_toggleBlock,icon:Icon(_blocked?Icons.check_circle_outline:Icons.block,size:16),label:Text(_blocked?'Kara listeden çıkar':'Kara listeye al'),style:OutlinedButton.styleFrom(foregroundColor:_blocked?Colors.green:Colors.red)) else IconButton(onPressed:_loadBlock,icon:const Icon(Icons.refresh),tooltip:'Kara liste durumunu yenile')]),
+      if(_blocked) const Padding(padding:EdgeInsets.only(top:8),child:Text('Kara listede · Otomatik arama ve bakım listelerinde gösterilmez.',style:TextStyle(color:Colors.red))),
       const SizedBox(height: 14),
       LayoutBuilder(builder: (context, size) {
         final result = DropdownButtonFormField<String>(
@@ -206,6 +273,8 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
               CircleAvatar(radius: 12, backgroundColor: const Color(0xFF2168CE), child: const Icon(Icons.person, size: 15, color: Colors.white)),
               Text(row['author_name']?.toString() ?? 'Personel', style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF102033))),
               Text(when, style: const TextStyle(fontSize: 11, color: Color(0xFF65778A))),
+              if(row['edited_at'] != null) const Text('Düzenlendi',style:TextStyle(fontSize:11,color:Colors.grey)),
+              if(widget.canWrite && row['kind']=='note') IconButton(tooltip:'Düzenle',icon:const Icon(Icons.edit_outlined,size:17),onPressed:()=>_editNote(row)),
             ]),
             if (outcome != null) ...[
               const SizedBox(height: 7),
@@ -237,3 +306,4 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
         right, const SizedBox(height: 12), widget.leftBelow]);
   });
 }
+

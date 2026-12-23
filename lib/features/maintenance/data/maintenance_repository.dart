@@ -573,68 +573,15 @@ class MaintenanceRepository {
         .toList(growable: false);
   }
 
-  Future<List<MaintenanceReminder>> getUpcoming({int days = 45}) async {
-    final today = DateTime.now();
-    final end = today.add(Duration(days: days));
-    final userId = _client.auth.currentUser?.id;
-    String? role;
-    if (userId != null) {
-      try {
-        final profile = await _client
-            .from('profiles')
-            .select('role')
-            .eq('id', userId)
-            .maybeSingle();
-        role = profile?['role']?.toString();
-      } catch (_) {}
-    }
-
-    dynamic query = _client
-        .from('customer_maintenance_records')
-        .select(
-          'id, customer_id, product_name, performed_at, next_maintenance_date, notes, '
-          'customers(full_name, phone, email, city, district, neighborhood, address, notes, is_active), products(name, maintenance_months), '
-          'assigned_profile:profiles!customer_maintenance_records_assigned_user_id_fkey(full_name), '
-          'secretary_profile:profiles!customer_maintenance_records_secretary_id_fkey(full_name), '
-          'technician_profile:profiles!customer_maintenance_records_technician_id_fkey(full_name)',
-        )
-        .not('next_maintenance_date', 'is', null)
-        .lte('next_maintenance_date', end.toIso8601String().split('T').first);
-    final rows = await query.order('next_maintenance_date');
-    var reminders = List<Map<String, dynamic>>.from(rows)
-        .map(MaintenanceReminder.fromMap)
-        .toList(growable: false);
-
-    // Bu bakım için yeni servis talebi açıldıysa aynı müşteriyi tekrar bakım
-    // listesinde tutmayız. Servis kapandığında yeni bakım tarihi servis sonucu
-    // üzerinden tekrar üretilebilir.
-    final customerIds = reminders
-        .map((item) => item.customerId)
-        .where((id) => id.isNotEmpty)
-        .toSet()
-        .toList(growable: false);
-    if (customerIds.isNotEmpty) {
-      try {
-        dynamic openQuery = _client
-            .from('service_requests')
-            .select('customer_id')
-            .inFilter('customer_id', customerIds)
-            .inFilter('status', const ['pending', 'assigned', 'in_progress']);
-        // Bakım müşterisi için açık bir servis varsa, servisi kim açmış olursa olsun
-        // yaklaşan bakım listesinden çıkar. Hatırlatma zaten sekreter bazlı süzüldüğü
-        // için burada created_by filtresi kullanmak yanlış tekrar kayıtlara yol açıyordu.
-        final openRows = List<Map<String, dynamic>>.from(await openQuery);
-        final openCustomers = openRows
-            .map((row) => row['customer_id']?.toString() ?? '')
-            .where((id) => id.isNotEmpty)
-            .toSet();
-        reminders = reminders
-            .where((item) => !openCustomers.contains(item.customerId))
-            .toList(growable: false);
-      } catch (_) {}
-    }
-
-    return reminders;
+  Future<List<MaintenanceReminder>> getUpcoming({int days = 45, int limit = 100,
+    int offset = 0, bool latest = true, bool overdue = true, bool hideZero = true,
+    String search = '', String customerState = 'active', String dateState = 'all'}) async {
+    final rows = await _client.rpc('motus_upcoming_maintenance', params: {
+      'p_days': days, 'p_limit': limit, 'p_offset': offset, 'p_latest': latest,
+      'p_overdue': overdue, 'p_hide_zero': hideZero, 'p_search': search.trim(),
+      'p_customer_state': customerState, 'p_date_state': dateState,
+    }).timeout(const Duration(seconds: 12));
+    return List<Map<String, dynamic>>.from(rows as List).map(MaintenanceReminder.fromMap).toList(growable: false);
   }
 
   Future<void> setMaintenanceFollowUpNote({
@@ -655,3 +602,4 @@ class MaintenanceRepository {
         .eq('id', recordId);
   }
 }
+
