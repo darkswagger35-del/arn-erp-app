@@ -120,7 +120,7 @@ class SecretaryCrmRepository {
     String mode = 'all',
     int limit = 300,
   }) async {
-    dynamic query = client.from('secretary_leads').select();
+    dynamic query = client.from('motus_visible_secretary_leads').select();
     switch (mode) {
       case 'tracking':
         query = query.inFilter('status', const ['new', 'tracking']);
@@ -185,7 +185,7 @@ class SecretaryCrmRepository {
 
   Future<List<SecretaryLead>> latestLeads({int limit = 6}) async {
     final rows = await client
-        .from('secretary_leads')
+        .from('motus_visible_secretary_leads')
         .select()
         .order('created_at', ascending: false)
         .limit(limit);
@@ -195,7 +195,12 @@ class SecretaryCrmRepository {
   }
 
   Future<SecretaryFollowUpCounts> counts() async {
-    final rows = await _pagedLeadRows();
+    final result = await Future.wait([
+      _pagedLeadRows(),
+      _pagedCardCallbacks(),
+    ]);
+    final rows = result[0];
+    final callbacks = result[1];
     final now = DateTime.now();
     final todayStart = DateTime(now.year, now.month, now.day);
     final todayEnd = todayStart.add(const Duration(days: 1));
@@ -232,6 +237,17 @@ class SecretaryCrmRepository {
       }
     }
 
+    final ist = DateTime.now().toUtc().add(const Duration(hours:3));
+    final date = DateTime(ist.year,ist.month,ist.day);
+    for(final row in callbacks) {
+      final follow = DateTime.tryParse(row['follow_up_date']?.toString()??'');
+      if(follow==null) continue;
+      trackingCount++;
+      if(row['outcome']=='unanswered') unansweredCount++;
+      if(follow.isBefore(date)) { overdueCount++; }
+      else if(follow.isAfter(date)) { futureCount++; }
+      else { todayCount++; nowCount++; }
+    }
     var callsToday = 0;
     try {
       final user = client.auth.currentUser;
@@ -259,6 +275,14 @@ class SecretaryCrmRepository {
     );
   }
 
+  Future<List<Map<String,dynamic>>> _pagedCardCallbacks() async {
+    final all = <Map<String,dynamic>>[];
+    for(var offset=0;;offset+=1000) {
+      final rows=await client.from('motus_card_callbacks').select('customer_id,outcome,follow_up_date').order('customer_id').range(offset,offset+999);
+      all.addAll(rows);
+      if(rows.length<1000) return all;
+    }
+  }
   Future<List<Map<String, dynamic>>> _pagedLeadRows() async {
     const pageSize = 1000;
     final all = <Map<String, dynamic>>[];
@@ -266,8 +290,9 @@ class SecretaryCrmRepository {
     while (true) {
       final rows = List<Map<String, dynamic>>.from(
         await client
-            .from('secretary_leads')
+            .from('motus_visible_secretary_leads')
             .select('id,status,outcome_code,follow_up_at,updated_at')
+            .order('id')
             .range(offset, offset + pageSize - 1),
       );
       all.addAll(rows);
@@ -351,3 +376,4 @@ class SecretaryCrmRepository {
     return {'completed': completed, 'revenue': revenue};
   }
 }
+

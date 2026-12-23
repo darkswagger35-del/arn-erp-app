@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/auth/app_role.dart';
+import '../../../core/auth/auth_provider.dart';
 import '../../../core/widgets/management_shell.dart';
 import '../../customers/data/models/customer_model.dart';
 import '../../customers/presentation/providers/customer_providers.dart';
@@ -21,6 +22,7 @@ class SecretaryFollowUpScreen extends ConsumerStatefulWidget {
 
 class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScreen> {
   late Future<List<SecretaryLead>> _future;
+  late Future<List<Map<String,dynamic>>> _cardFuture;
   final _searchController = TextEditingController();
   String? _interestFilter;
   String? _outcomeFilter;
@@ -29,14 +31,57 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
   void initState() {
     super.initState();
     _future = _load();
+    _cardFuture = _loadCards();
   }
 
-  Future<List<SecretaryLead>> _load() => ref
+  Future<List<SecretaryLead>> _load() => widget.mode == 'blacklist' ? Future.value([]) : ref
       .read(secretaryCrmRepositoryProvider)
       .listLeads(mode: widget.mode)
       .timeout(const Duration(seconds: 12));
 
-  void _refresh() => setState(() => _future = _load());
+  void _refresh() => setState(() { _future = _load(); _cardFuture = _loadCards(); });
+  @override
+  void didUpdateWidget(covariant SecretaryFollowUpScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.mode != widget.mode) { _future = _load(); _cardFuture = _loadCards(); }
+  }
+  Future<List<Map<String,dynamic>>> _loadCards() async {
+    final client = ref.read(secretaryCrmRepositoryProvider).client;
+    if (widget.mode == 'blacklist') {
+      final rows = await client.from('motus_customer_blacklist').select('customer_id,reason,created_at,customers(full_name,phone)').order('created_at',ascending:false).limit(300).timeout(const Duration(seconds:10));
+      return rows.map<Map<String,dynamic>>((r)=>{...r,...(r['customers'] as Map? ?? {})}).toList();
+    }
+    if (widget.mode == 'closed' || widget.mode == 'won') return [];
+    final today = DateFormat('yyyy-MM-dd').format(DateTime.now().toUtc().add(const Duration(hours:3)));
+    dynamic q = client.from('motus_card_callbacks').select('customer_id,full_name,phone,body,author_name,outcome,follow_up_date');
+    switch(widget.mode) {
+      case 'today': case 'now': q=q.eq('follow_up_date',today); break;
+      case 'future': q=q.gt('follow_up_date',today); break;
+      case 'overdue': q=q.lt('follow_up_date',today); break;
+      case 'unanswered': q=q.eq('outcome','unanswered'); break;
+    }
+    final rows = await q.order('follow_up_date').limit(300).timeout(const Duration(seconds:10));
+    return List<Map<String,dynamic>>.from(rows);
+  }
+  Widget _cardCallbacks() => FutureBuilder<List<Map<String,dynamic>>>(
+    future: _cardFuture, builder:(context,snap) {
+      if(snap.hasError) return ListTile(title:const Text('Müşteri takip kayıtları yüklenemedi.'),trailing:TextButton(onPressed:_refresh,child:const Text('Tekrar dene')));
+      if(!snap.hasData) return const LinearProgressIndicator();
+      final query = _searchController.text.trim().toLowerCase();
+      final rows = snap.data!.where((r)=>[r['full_name'],r['phone'],r['body'],r['reason']].join(' ').toLowerCase().contains(query)).toList();
+      if(rows.isEmpty && widget.mode!='blacklist') return const SizedBox.shrink();
+      return Card(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Padding(padding:const EdgeInsets.all(16),child:Text(widget.mode=='blacklist'?'Kara listedeki müşteriler':'Müşteri geri aramaları',style:const TextStyle(fontWeight:FontWeight.bold,fontSize:17))),
+        if(rows.isEmpty) const Padding(padding:EdgeInsets.all(16),child:Text('Kayıt bulunmuyor.')),
+        ...rows.map((r)=>ListTile(
+          leading:Icon(widget.mode=='blacklist'?Icons.block:Icons.phone_callback_outlined),
+          title:Text(r['full_name']?.toString()??'Müşteri'),
+          subtitle:Text([r['phone'],r['follow_up_date'],r['author_name'],r['reason']??r['body']].where((v)=>v!=null&&v.toString().isNotEmpty).join(' · ')),
+          trailing:const Icon(Icons.chevron_right),
+          onTap:() async { final role=ref.read(authControllerProvider).profile?.role; final prefix=role==AppRole.secretary?'secretary':'manager'; await context.push('/$prefix/customers/${r['customer_id']}'); if(mounted) _refresh(); },
+        )),
+      ]));
+    });
 
   @override
   void dispose() {
@@ -45,6 +90,7 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
   }
 
   String get _title => switch (widget.mode) {
+        'blacklist' => 'Kara Liste',
         'closed' => 'Kapandı',
         'tracking' => 'Takiptekiler',
         'unanswered' => 'Cevapsız Çağrılar',
@@ -62,7 +108,7 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
       title: _title,
       subtitle: 'Reklam başvurularını, geri aramaları ve sonuçlarını tek ekrandan yönetin.',
       actions: [
-        FilledButton.icon(
+        if(widget.mode != 'blacklist') FilledButton.icon(
           onPressed: _newLead,
           icon: const Icon(Icons.person_add_alt_1_rounded),
           label: const Text('Yeni Başvuru'),
@@ -102,7 +148,8 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
               const SizedBox(height: 12),
               _filterPanel(),
               const SizedBox(height: 16),
-              Container(
+              _cardCallbacks(),
+              if(widget.mode != 'blacklist') Container(
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(18),
@@ -238,6 +285,8 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
     final items = const [
       ('Takipte', 'tracking', Icons.schedule_rounded, Color(0xFFF59E0B)),
       ('Bugün Ara', 'today', Icons.phone_in_talk_rounded, Color(0xFFEA8A1A)),
+      ('İleri Tarih', 'future', Icons.event_outlined, Color(0xFF2563EB)),
+      ('Kara Liste', 'blacklist', Icons.block, Color(0xFFE75454)),
       ('Cevapsız', 'unanswered', Icons.phone_missed_rounded, Color(0xFF7C5CE7)),
       ('Geciken', 'overdue', Icons.warning_amber_rounded, Color(0xFFE75454)),
       ('Kapandı', 'closed', Icons.cancel_outlined, Color(0xFF66778A)),
@@ -594,3 +643,4 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
         _ => 'Yeni başvuru',
       };
 }
+

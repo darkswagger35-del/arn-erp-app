@@ -144,7 +144,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
       ],
       child: state.isLoading
           ? const Center(child: CircularProgressIndicator())
-          : customer == null
+          : customer == null || customer.id != widget.customerId
               ? const Center(child: Text('Müşteri bulunamadı.'))
               : FutureBuilder<_CustomerCardData>(
                   future: _cardData,
@@ -419,7 +419,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     ]);
     final tiles = [
       _detailTile('Adres', '${c.city ?? ''} / ${c.district ?? ''} · ${c.address}', const Color(0xFFEDF4FD)),
-      _detailTile('Alternatif telefon', c.alternativePhone?.trim().isNotEmpty == true ? c.alternativePhone! : '—', const Color(0xFFEDF4FD)),
+      _detailTile('Alternatif telefon', c.alternativePhone?.trim().isNotEmpty == true ? _displayPhone(c.alternativePhone!) : '—', const Color(0xFFEDF4FD)),
       _detailTile('Son ürün', lastProduct, const Color(0xFFEAF9F2)),
       _detailTile('Son bakım / işlem', _date(lastServiceDate), const Color(0xFFEAF9F2)),
       _detailTile('Sonraki bakım', next == null ? '—' : '${_date(next)}${overdue ? ' · Gecikmiş' : ''}', const Color(0xFFFFF0D8), color: const Color(0xFF8A4A06)),
@@ -444,7 +444,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
             if (canWrite && c.phone.trim().isNotEmpty) FilledButton.icon(
               style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1766D3)),
               onPressed: () => _notesKey.currentState?.callCustomer(),
-              icon: const Icon(Icons.phone, size: 17), label: Text(c.phone)),
+              icon: const Icon(Icons.phone, size: 17), label: Text(_displayPhone(c.phone))),
             if (c.phone.trim().isNotEmpty) OutlinedButton.icon(
               onPressed: () async {
                 final ok = await launchUrl(Uri.parse(c.whatsappUrl), mode: LaunchMode.externalApplication);
@@ -473,6 +473,14 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
         onFollowUp: (value) { if (mounted && _followUpDate != value) setState(() => _followUpDate = value); },
       ),
     ]);
+  }
+
+  String _displayPhone(String raw) {
+    var digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.length == 12 && digits.startsWith('90')) digits = digits.substring(2);
+    if (digits.length == 11 && digits.startsWith('0')) digits = digits.substring(1);
+    if (digits.length != 10) return raw;
+    return '${digits.substring(0,3)}-${digits.substring(3,6)}-${digits.substring(6)}';
   }
 
   Widget _detailTile(String label, String value, Color background, {Color color = const Color(0xFF102D46)}) => Container(
@@ -1154,3 +1162,4 @@ class _CardTableRow {
   final double quantity;
   final VoidCallback? edit;
 }
+

@@ -65,7 +65,7 @@ class _SecretaryDashboardScreenState extends ConsumerState<SecretaryDashboardScr
 
   Future<T> _safe<T>(Future<T> future, T fallback) async {
     try {
-      return await future.timeout(const Duration(seconds: 3));
+      return await future.timeout(const Duration(seconds: 5));
     } catch (error) {
       debugPrint('Sekreter paneli veri yükleme uyarısı: $error');
       return fallback;
@@ -91,7 +91,7 @@ class _SecretaryDashboardScreenState extends ConsumerState<SecretaryDashboardScr
       _safe<SecretaryFollowUpCounts>(crm.counts(), _emptyCounts),
       _safe<List<SecretaryLead>>(crm.latestLeads(limit: 6), const <SecretaryLead>[]),
       _safe<List<MaintenanceReminder>>(
-        maintenanceRepository.getUpcoming(days: 45),
+        maintenanceRepository.getUpcoming(days: 45, limit: 5),
         const <MaintenanceReminder>[],
       ),
       _safe<Map<String, num>>(crm.todayServicePerformance(), const <String, num>{}),
@@ -433,3 +433,4 @@ class _Metric {
   final Color color;
   final VoidCallback onTap;
 }
+

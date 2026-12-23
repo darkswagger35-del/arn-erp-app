@@ -533,9 +533,10 @@ final companyAppSettingsRepositoryProvider =
 });
 
 final companyAppSettingsProvider =
-    FutureProvider.autoDispose<CompanyAppSettings>((ref) async {
-  final companyId = ref.watch(authControllerProvider).profile?.companyId ?? '';
-  return ref.watch(companyAppSettingsRepositoryProvider).load(companyId);
+    FutureProvider<CompanyAppSettings>((ref) async {
+  final session = ref.watch(authControllerProvider.select((s) => (s.isAuthenticated, s.profile?.id, s.profile?.companyId)));
+  final companyId = session.$1 ? session.$3 ?? '' : '';
+  return ref.watch(companyAppSettingsRepositoryProvider).load(companyId).timeout(const Duration(seconds: 8));
 });
 
 bool _boolValue(Object? value, bool fallback) {
@@ -598,3 +599,4 @@ Map<String, dynamic> _mergedNestedMap(
   }
   return result;
 }
+

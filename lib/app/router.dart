@@ -7,6 +7,7 @@ import '../core/auth/auth_provider.dart';
 import '../core/auth/auth_state.dart';
 import '../features/auth/presentation/login_screen.dart';
 import '../features/platform_admin/presentation/platform_companies_screen.dart';
+import '../core/auth/platform_admin_provider.dart';
 import '../features/platform_admin/presentation/set_password_screen.dart';
 import '../features/customers/presentation/screens/customer_detail_screen.dart';
 import '../features/customers/presentation/screens/customer_form_screen.dart';
@@ -342,7 +343,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/manager/platform-companies',
-        builder: (context, state) => const PlatformCompaniesScreen(),
+        builder: (context, state) => const _PlatformAdminGate(),
       ),
       GoRoute(
         path: '/manager/service-form-designer',
@@ -582,3 +583,17 @@ final routerProvider = Provider<GoRouter>((ref) {
   );
 });
 
+
+
+class _PlatformAdminGate extends ConsumerWidget {
+  const _PlatformAdminGate();
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final status = ref.watch(platformAdminStatusProvider);
+    return status.when(
+      loading: () => const Scaffold(body: Center(child: CircularProgressIndicator())),
+      error: (_, __) => Scaffold(body: Center(child: FilledButton(onPressed: () => ref.invalidate(platformAdminStatusProvider), child: const Text('Yetkiyi tekrar doğrula')))),
+      data: (allowed) => allowed ? const PlatformCompaniesScreen() : Scaffold(body: Center(child: FilledButton(onPressed: () => context.go('/admin-dashboard'), child: const Text('Bu alan yalnızca Süper Yöneticiye açık. Geri dön')))),
+    );
+  }
+}

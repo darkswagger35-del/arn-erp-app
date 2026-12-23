@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../auth/app_role.dart';
 import '../auth/auth_provider.dart';
+import '../auth/platform_admin_provider.dart';
 import '../../features/settings/data/company_app_settings.dart';
 
 class ManagementShell extends ConsumerWidget {
@@ -60,12 +61,14 @@ class ManagementShell extends ConsumerWidget {
         ? authState.profile!.fullName.trim()
         : effectiveRole.label;
     final currentPath = GoRouterState.of(context).uri.path;
+    final platform = effectiveRole == AppRole.admin && (ref.watch(platformAdminStatusProvider).asData?.value ?? false);
     final sidebar = _ManagementSidebar(
       role: effectiveRole,
       prefix: effectivePrefix,
       dashboardRoute: effectiveDashboardRoute,
       currentPath: currentPath,
       displayName: displayName,
+      isPlatformAdmin: platform,
     );
 
     final content = ColoredBox(
@@ -349,6 +352,7 @@ class _ManagementSidebar extends ConsumerWidget {
     required this.dashboardRoute,
     required this.currentPath,
     required this.displayName,
+    required this.isPlatformAdmin,
   });
 
   final AppRole role;
@@ -356,6 +360,7 @@ class _ManagementSidebar extends ConsumerWidget {
   final String dashboardRoute;
   final String currentPath;
   final String displayName;
+  final bool isPlatformAdmin;
 
   bool _selected(String route) =>
       currentPath == route || currentPath.startsWith('$route/');
@@ -414,8 +419,10 @@ class _ManagementSidebar extends ConsumerWidget {
       _SideGroup(
         icon: Icons.admin_panel_settings_outlined,
         label: 'Yönetim',
-        children: const [
-          _SideItem(Icons.manage_accounts_outlined, 'Kullanıcılar', '/manager/users'),
+        children: [
+          if (isPlatformAdmin) const _SideItem(Icons.apartment_rounded, 'MOTUS Firmaları', '/manager/platform-companies'),
+          const _SideItem(Icons.manage_accounts_outlined, 'Kullanıcılar', '/manager/users'),
+          const _SideItem(Icons.block, 'Kara Liste', '/secretary/follow-ups/blacklist'),
           _SideItem(Icons.table_view_rounded, 'Excel Aktarım', '/manager/excel-transfer'),
           _SideItem(Icons.notifications_none_rounded, 'Bildirimler', '/notifications'),
           _SideItem(Icons.settings_outlined, 'Ayarlar', '/manager/settings'),
@@ -467,6 +474,7 @@ class _ManagementSidebar extends ConsumerWidget {
                             _sideTile(context, _SideItem(Icons.notifications_active_outlined, 'Bakımı Yaklaşanlar', '$prefix/maintenance'), accentColor: accentColor, accentIconColor: accentIconColor),
                             _sideTile(context, _SideItem(Icons.person_outline_rounded, 'Aktif Müşteriler', '$prefix/customers'), accentColor: accentColor, accentIconColor: accentIconColor),
                             _sideTile(context, _SideItem(Icons.schedule_rounded, 'Takiptekiler', '$prefix/follow-ups/tracking'), accentColor: accentColor, accentIconColor: accentIconColor),
+                            _sideTile(context, _SideItem(Icons.block_outlined, 'Kara Liste', '$prefix/follow-ups/blacklist'), accentColor: accentColor, accentIconColor: accentIconColor),
                             _sideTile(context, _SideItem(Icons.cancel_outlined, 'Kapandı', '$prefix/follow-ups/closed'), accentColor: accentColor, accentIconColor: accentIconColor),
                             _sideTile(context, _SideItem(Icons.bar_chart_rounded, 'Raporlar', '$prefix/reports'), accentColor: accentColor, accentIconColor: accentIconColor),
                           ]
@@ -489,7 +497,7 @@ class _ManagementSidebar extends ConsumerWidget {
                       children: [
                         Text(displayName, maxLines: 1, overflow: TextOverflow.ellipsis,
                             style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
-                        Text(role.label, style: const TextStyle(color: Colors.white60, fontSize: 12)),
+                        Text(isPlatformAdmin ? 'Süper Yönetici' : role.label, style: const TextStyle(color: Colors.white60, fontSize: 12)),
                       ],
                     ),
                   ),
@@ -585,3 +593,4 @@ class _SideItem {
   final String label;
   final String route;
 }
+
