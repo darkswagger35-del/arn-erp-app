@@ -16,8 +16,3 @@ jobs:
       - run: flutter test test/legacy_customer_import_test.dart
       - run: flutter build web --release
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: motus-phase1-web
-          path: build/web
-          retention-days: 7
