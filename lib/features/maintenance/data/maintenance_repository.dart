@@ -1,3 +1,4 @@
+import 'legacy_customer_import.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class MaintenanceProduct {
@@ -182,13 +183,18 @@ class CustomerMaintenanceRecord {
     final item = map['_service_item'] is Map<String, dynamic>
         ? map['_service_item'] as Map<String, dynamic>
         : const <String, dynamic>{};
+    final rawNotes = map['notes']?.toString();
+    final imported = isLegacyImport(rawNotes) && map['service_id'] == null;
+    final rawName = (imported ? map['product_name']?.toString() : null) ??
+        product['name']?.toString() ?? map['product_name']?.toString() ??
+        item['product_name']?.toString() ?? 'Servis işlemi';
+    final displayName = imported ? legacyProductName(rawName, notes: rawNotes) : rawName;
+    final importedAmount = imported && displayName.startsWith('Dijital Tam Takım')
+        ? 2500.0 : legacyImportedAmount(rawNotes);
     return CustomerMaintenanceRecord(
       id: map['id']?.toString() ?? '',
       productId: map['product_id']?.toString(),
-      productName: product['name']?.toString() ??
-          map['product_name']?.toString() ??
-          item['product_name']?.toString() ??
-          'Servis işlemi',
+      productName: displayName,
       performedAt: DateTime.tryParse(map['performed_at']?.toString() ?? '') ?? DateTime.now(),
       nextMaintenanceDate: DateTime.tryParse(map['next_maintenance_date']?.toString() ?? ''),
       assignedUserName: profile['full_name']?.toString(),
@@ -200,8 +206,9 @@ class CustomerMaintenanceRecord {
       serviceId: map['service_id']?.toString(),
       quantity: (sale['quantity'] as num?)?.toDouble() ??
           (item['quantity'] as num?)?.toDouble() ?? 1,
-      amount: (sale['amount'] as num?)?.toDouble() ??
-          (item['line_total'] as num?)?.toDouble() ?? 0,
+      amount: (imported && displayName.startsWith('Dijital Tam Takım') ? importedAmount : null) ??
+          (sale['amount'] as num?)?.toDouble() ??
+          (item['line_total'] as num?)?.toDouble() ?? importedAmount ?? 0,
       paymentStatus: sale['payment_status']?.toString() ?? 'paid',
     );
   }

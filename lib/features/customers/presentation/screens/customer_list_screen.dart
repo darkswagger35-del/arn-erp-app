@@ -210,15 +210,12 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
         if (viewer['companyId'] != null && viewer['companyId']!.isNotEmpty) {
           query = query.eq('company_id', viewer['companyId']!);
         }
-        if (viewer['role'] == 'secretary' && viewer['id'] != null) {
-          query = query.eq('created_by', viewer['id']!);
-        }
         final rows = List<Map<String, dynamic>>.from(
-          await query.range(offset, offset + pageSize - 1),
+          await query.order('id').range(offset, offset + pageSize - 1),
         );
         total += rows.length;
-        if (rows.length < pageSize) break;
-        offset += pageSize;
+        if (rows.isEmpty) break;
+        offset += rows.length;
       }
       if (!mounted) return;
       setState(() {
@@ -247,11 +244,8 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
         if (viewer['companyId'] != null && viewer['companyId']!.isNotEmpty) {
           query = query.eq('company_id', viewer['companyId']!);
         }
-        if (viewer['role'] == 'secretary' && viewer['id'] != null) {
-          query = query.eq('created_by', viewer['id']!);
-        }
         final rows = List<Map<String, dynamic>>.from(
-          await query.range(offset, offset + pageSize - 1),
+          await query.order('id').range(offset, offset + pageSize - 1),
         );
         for (final row in rows) {
           final city = row['city']?.toString().trim() ?? '';
@@ -262,8 +256,8 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
             districts.putIfAbsent(city, () => <String>{}).add(district);
           }
         }
-        if (rows.length < pageSize) break;
-        offset += pageSize;
+        if (rows.isEmpty) break;
+        offset += rows.length;
       }
       if (!mounted) return;
       final sortedCities = cities.toList()..sort(_trCompare);

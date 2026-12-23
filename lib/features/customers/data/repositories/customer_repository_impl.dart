@@ -151,14 +151,7 @@ class CustomerRepositoryImpl implements CustomerRepository {
           .eq('company_id', companyId)
           .filter('deleted_at', 'is', null);
 
-      if (role == 'secretary') {
-        // Sekreter yalnızca kendi oluşturduğu müşterileri görür; aktif/pasif
-        // filtresi de yönetici ekranındakiyle aynı şekilde uygulanır.
-        filterQuery = filterQuery.eq('created_by', profile['id']);
-        if (isActive != null) {
-          filterQuery = filterQuery.eq('is_active', isActive);
-        }
-      } else if (role == 'technician') {
+      if (role == 'technician') {
         filterQuery = filterQuery.eq('is_active', true);
       } else if (isActive != null) {
         filterQuery = filterQuery.eq('is_active', isActive);
@@ -214,6 +207,7 @@ class CustomerRepositoryImpl implements CustomerRepository {
       final transformQuery = filterQuery
           .order('is_active', ascending: false)
           .order('full_name', ascending: true)
+          .order('id', ascending: true)
           .range(start, end);
       final response = await transformQuery;
       final rows = response as List<dynamic>;
@@ -424,7 +418,7 @@ class CustomerRepositoryImpl implements CustomerRepository {
     }
 
     final role = profile['role']?.toString();
-    if (role != 'manager' && role != 'secretary' && role != 'admin') {
+    if (role != 'manager' && role != 'admin') {
       throw const AppException('Bu işlem için yetkiniz bulunmuyor.');
     }
 
