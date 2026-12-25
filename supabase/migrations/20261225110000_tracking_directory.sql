@@ -1,0 +1,20 @@
+create or replace function public.motus_directory(p jsonb) returns jsonb language sql stable security invoker set search_path='' as $$
+with ctx as materialized(select public.current_company_id() co,(now() at time zone 'Europe/Istanbul')::date today),
+hist as materialized(select m.customer_id,m.performed_at,max(m.next_maintenance_date) next_day,string_agg(distinct coalesce(m.product_name,pr.name),' + ') product from public.customer_maintenance_records m join ctx on m.company_id=ctx.co left join public.products pr on pr.id=m.product_id and pr.company_id=ctx.co group by 1,2),
+lastjob as (select distinct on(customer_id) * from hist order by customer_id,performed_at desc nulls last),
+notes as materialized(select distinct on(n.customer_id) n.customer_id,n.author_name,n.body,n.outcome from public.motus_customer_notes n join ctx on n.company_id=ctx.co where n.removed_at is null order by n.customer_id,n.created_at desc,n.id desc),
+base as materialized(select c.id,c.full_name,c.phone,c.district,c.city,c.is_active,h.product,h.performed_at,coalesce(f.follow_up_date,h.next_day) due,n.author_name,coalesce(n.body,c.notes) note,b.reason,
+b.customer_id is not null blocked,exists(select from public.secretary_leads l where l.company_id=ctx.co and l.customer_id=c.id) ad,
+case when b.customer_id is not null then 'Kara liste' when not c.is_active then 'Pasif' when f.follow_up_date>ctx.today then 'İleri tarihli' when n.outcome='unanswered' then 'Ulaşılamayan' when f.follow_up_date<=ctx.today then 'Arama zamanı geldi' when h.next_day<=ctx.today then 'Arama zamanı geldi' else 'Aktif' end state
+from public.customers c join ctx on c.company_id=ctx.co left join lastjob h on h.customer_id=c.id left join notes n on n.customer_id=c.id left join public.motus_card_callbacks f on f.customer_id=c.id left join public.motus_customer_blacklist b on b.customer_id=c.id and b.company_id=c.company_id where c.deleted_at is null and (select public.current_user_role()) in ('manager','admin','secretary')),
+filtered as materialized(select * from base where (p->>'q'='' or full_name ilike '%'||(p->>'q')||'%' or (regexp_replace(p->>'q','[^0-9]','','g')<>'' and regexp_replace(phone,'[^0-9]','','g') like '%'||regexp_replace(p->>'q','[^0-9]','','g')||'%'))
+and (p->>'region'='' or district=p->>'region') and (p->>'product'='' or product ilike '%'||(p->>'product')||'%') and (p->>'state'='' or state=p->>'state') and (p->>'type'='' or (not blocked and is_active and ad=(p->>'type'='Reklam')))
+and (p->>'start' is null or performed_at>=(p->>'start')::date) and (p->>'end' is null or performed_at<=(p->>'end')::date))
+select jsonb_build_object('rows',(select jsonb_agg(t) from (select * from filtered order by case when p->>'state' in ('İleri tarihli','Arama zamanı geldi') then due end,full_name,id limit 50 offset greatest(0,(p->>'offset')::int)) t),'total',(select count(*) from filtered),'regions',array_agg(distinct district order by district) filter(where district is not null and district<>''),'counts',jsonb_build_array(count(*) filter(where not ad and not blocked and is_active),count(*) filter(where ad and not blocked and is_active),count(*) filter(where blocked),count(*) filter(where state='Arama zamanı geldi'),count(*) filter(where state='Ulaşılamayan'),count(*) filter(where state='İleri tarihli'))) from base
+$$;
+create or replace view public.motus_missed_calls with(security_invoker=true) as
+select n.customer_id,c.full_name,c.phone,n.body,n.author_name,n.outcome,n.follow_up_date from
+(select distinct on (customer_id) * from public.motus_customer_notes where removed_at is null and outcome is not null and company_id=(select public.current_company_id()) order by customer_id,created_at desc,id desc) n join public.customers c on n.customer_id=c.id and n.company_id=c.company_id
+where n.outcome='unanswered' and c.deleted_at is null and c.is_active and not exists(select from public.motus_customer_blacklist b where b.customer_id=c.id and b.company_id=c.company_id);
+revoke all on public.motus_missed_calls from public,anon;
+grant select on public.motus_missed_calls to authenticated;

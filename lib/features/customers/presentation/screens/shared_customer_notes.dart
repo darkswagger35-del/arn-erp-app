@@ -1,3 +1,4 @@
+import '../../../../app/note_text.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -152,7 +153,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
   }
 
   Future<void> _editNote(Map<String,dynamic> row) async {
-    final ctrl = TextEditingController(text: row['body']?.toString() ?? '');
+    final ctrl = TextEditingController(text: visibleNote(row['body']));
     String? outcome = row['outcome']?.toString();
     DateTime? follow = DateTime.tryParse(row['follow_up_date']?.toString() ?? '');
     final key = GlobalKey<FormState>();
@@ -197,13 +198,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
     }
   }
 
-  List<String> get _legacyLines => (widget.existingNote ?? '')
-      .split(RegExp(r'[\r\n]+'))
-      .map((line) => line.trim().replaceFirst(RegExp(r'^Eski not:\s*', caseSensitive: false), '')
-        .replaceAll(RegExp(r'\s*\|\s*Kaynak:.*$', caseSensitive: false), ''))
-      .where((line) => line.isNotEmpty && !RegExp(
-        r'^(MEHMET\s+(kaynak müşteri|geçmiş)|Kaynak:|Bakım periyodu:)',
-        caseSensitive: false).hasMatch(line)).toList();
+  List<String> get _legacyLines => visibleNote(widget.existingNote).split('\n').where((e)=>e.isNotEmpty).toList();
 
   Widget _panel(Widget child) => Container(
     decoration: BoxDecoration(color: Colors.white, border: Border.all(color: const Color(0xFFDCE6F0)),
@@ -277,7 +272,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
         final when = date == null ? '' : DateFormat('dd.MM.yyyy HH:mm', 'tr_TR').format(date);
         final outcome = _outcomes[row['outcome']];
         final follow = DateTime.tryParse(row['follow_up_date']?.toString() ?? '');
-        final body = row['body']?.toString() ?? '';
+        final body = visibleNote(row['body']);
         return Container(
           width: double.infinity, margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(color: const Color(0xFFF4F8FC), borderRadius: BorderRadius.circular(9),
@@ -285,7 +280,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
               CircleAvatar(radius: 12, backgroundColor: const Color(0xFF2168CE), child: const Icon(Icons.person, size: 15, color: Colors.white)),
-              Text(row['author_name']?.toString() ?? 'Personel', style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF102033))),
+              Text(firstName(row['author_name'] ?? 'Personel'), style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF102033))),
               Text(when, style: const TextStyle(fontSize: 11, color: Color(0xFF65778A))),
               if(row['edited_at'] != null) const Text('Düzenlendi',style:TextStyle(fontSize:11,color:Colors.grey)),
               if(widget.canWrite) IconButton(tooltip:'Düzenle',icon:const Icon(Icons.edit_outlined,size:17),onPressed:()=>_editNote(row)),

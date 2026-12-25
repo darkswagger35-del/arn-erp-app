@@ -1,3 +1,4 @@
+import '../../../../app/note_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -214,7 +215,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                   _info(Icons.phone_outlined, c.phone),
                   _info(Icons.email_outlined, c.email ?? '-'),
                   _info(Icons.location_on_outlined, '${c.city ?? '-'} / ${c.district ?? '-'}\n${c.address}'),
-                  if (!sharedCard) _info(Icons.notes_outlined, c.notes?.trim().isNotEmpty == true ? c.notes! : 'Not eklenmemiş'),
+                  if (!sharedCard) _info(Icons.notes_outlined, c.notes?.trim().isNotEmpty == true ? visibleNote(c.notes) : 'Not eklenmemiş'),
                 ]),
               ])),
             ]);
@@ -551,7 +552,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           ) ??
           DateTime.fromMillisecondsSinceEpoch(0);
       final completionNote = row['completion_note']?.toString().trim() ?? '';
-      final description = row['description']?.toString().trim() ?? '';
+      final description = visibleNote(row['description']);
       final rawItems = row['service_items'] is List
           ? List<Map<String, dynamic>>.from(row['service_items'] as List)
           : const <Map<String, dynamic>>[];
@@ -692,7 +693,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
       final price = (row['price'] as num?)?.toDouble() ?? 0;
       final technicianName = row['_technician_name']?.toString().trim() ?? '';
       final details = <String>[
-        row['description']?.toString().trim().isNotEmpty == true ? row['description'].toString().trim() : 'Not yok',
+        if(visibleNote(row['description']).isNotEmpty) visibleNote(row['description']),
         if (product.isNotEmpty) 'Ürün: $product${qty > 0 ? ' × ${qty.toStringAsFixed(qty == qty.roundToDouble() ? 0 : 2)}' : ''}',
         if (unit > 0) 'Birim: ${NumberFormat.currency(locale: 'tr_TR', symbol: '₺').format(unit)}',
         if (price > 0) 'Toplam: ${NumberFormat.currency(locale: 'tr_TR', symbol: '₺').format(price)}',
@@ -723,7 +724,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
         row['technician_unavailable_note']?.toString().trim(),
         row['cancellation_reason']?.toString().trim(),
         row['completion_note']?.toString().trim(),
-        row['description']?.toString().trim(),
+        visibleNote(row['description']),
       ].whereType<String>().firstWhere((v) => v.isNotEmpty, orElse: () => 'Not girilmemiş');
       final date = DateTime.tryParse((row['planned_date'] ?? row['updated_at'] ?? row['created_at'])?.toString() ?? '');
       return ListTile(
@@ -750,7 +751,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
       initialQuantity: (record['planned_quantity'] as num?)?.toDouble() ?? 0,
       initialUnitPrice: (record['planned_unit_price'] as num?)?.toDouble() ?? 0,
       initialPrice: (record['price'] as num?)?.toDouble() ?? 0,
-      initialDescription: record['description']?.toString() ?? '',
+      initialDescription: visibleNote(record['description']),
     );
     if (result == null || !mounted) return;
 
