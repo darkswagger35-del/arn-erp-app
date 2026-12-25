@@ -143,11 +143,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
     ctrl.dispose();
     if (confirmed != true || !mounted) return;
     try {
-      if (wasBlocked) {
-        await _client.from('motus_customer_blacklist').delete().eq('company_id', widget.companyId).eq('customer_id', widget.customerId);
-      } else {
-        await _client.from('motus_customer_blacklist').insert({'company_id':widget.companyId,'customer_id':widget.customerId,'reason':reason.isEmpty ? 'Aranmayacak' : reason});
-      }
+      await _client.rpc('motus_set_blacklist',params:{'p_customer':widget.customerId,'p_block':!wasBlocked,'p_reason':reason});
       await _loadBlock();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(wasBlocked ? 'Kara listeden çıkarıldı.' : 'Kara listeye alındı.')));
     } catch (_) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Kara liste işlemi kaydedilemedi.'))); }

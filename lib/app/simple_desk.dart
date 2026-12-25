@@ -145,13 +145,10 @@ class _Desk extends State<SimpleDesk>{
  if(!mounted||yes!=true)return;
  setState(()=>saving=true);
  try{
- final now=DateTime.now().toUtc().toIso8601String();
  final old=DateTime.tryParse(r['planned_date']?.toString()??'')?.toUtc().add(const Duration(hours:3));
- final data=<String,dynamic>{'status':next=='pending'&&r['tech']!=null?'assigned':next,'updated_at':now,'completed_at':next=='completed'?now:null,
- if(date!=null)...{'planned_date':day(date!)+'T'+(old==null?'09:00':DateFormat('HH:mm').format(old))+':00+03:00','route_plan_date':null,'route_order':null}};
- await db.from('service_requests').update(data).eq('id',r['id']).eq('updated_at',r['updated_at']).eq('status',r['status']).select('id').single();
+ await db.rpc('motus_change_job_status',params:{'p_id':r['id'],'p_expected':r['updated_at'],'p_status':next,'p_date':date==null?null:day(date!)+'T'+(old==null?'09:00':DateFormat('HH:mm').format(old))+':00+03:00'});
  msg('Durum kaydedildi.');
- }catch(_){msg('Durum kaydedilemedi. Güncel kaydı kontrol edin.');}
+ }catch(e){msg(e is PostgrestException?e.message:'Durum kaydedilemedi. Güncel kaydı kontrol edin.');}
  if(mounted){setState(()=>saving=false);await load();}
  }
  Widget statusMenu(Rec r)=>PopupMenuButton<String>(enabled:!saving,tooltip:'Durumu değiştir',onSelected:(v)=>changeStatus(r,v),itemBuilder:(_)=>states.entries.map((e)=>PopupMenuItem<String>(value:e.key,child:Text(e.value))).toList(),child:Row(children:[Flexible(child:badge(status(r),switch(r['status']){'completed'=>Colors.teal,'deferred'=>Colors.indigo,'could_not_complete'=>Colors.red,_=>Colors.orange.shade900})),const Icon(Icons.expand_more,size:16)]));
@@ -176,7 +173,7 @@ class _Desk extends State<SimpleDesk>{
  Widget pool(){
  final names={for(final r in rows)if(r['created_by']!=null)r['created_by'].toString():r['staff']?.toString()??'Personel'};
  final list=rows.where((r)=>(start==null||stamp(r[dateKind=='Randevu günü'?'planned_date':'created_at'])==stamp(day(start!)))&&(region==''||region==r['district'])&&(person==''||person==r['created_by'])&&('${r['full_name']} ${r['phone']}'.toLowerCase().contains(search.text.toLowerCase().trim()))).toList();
- final visible=list.where((r)=>assign?r['status']!='completed':state==''||status(r)==state).toList();
+ final visible=list.where((r)=>assign?['pending','approved','assigned','in_progress','deferred'].contains(r['status']):state==''||status(r)==state).toList();
  return Column(children:[
  stats(['Toplam iş',...states.values],[list.length,for(final v in states.values)list.where((r)=>status(r)==v).length],(i)=>setState((){assign=false;state=['',...states.values][i];page=0;})),
  panel(line([ChoiceChip(label:const Text('Alınan işler'),selected:!assign,onSelected:(_)=>setState((){assign=false;page=0;})),ChoiceChip(label:const Text('Atama'),selected:assign,onSelected:(_)=>setState((){assign=true;state='';page=0;})),input('Müşteri / telefon',search),calendar('Tarih',start,(v){start=v;page=0;}),pick('Tarih türü',dateKind,['Randevu günü','Kayıt günü'],(v)=>dateKind=v==''?'Randevu günü':v,empty:'Randevu günü'),pick('Bölge',region,regions,(v)=>region=v),pick('Sekreter',person,names.keys,(v)=>person=v,names:names),if(!assign)pick('Durum',state,states.values,(v)=>state=v),button('Göster',filter),TextButton(onPressed:(){reset();filter();},child:const Text('Sıfırla')),TextButton(onPressed:visible.isEmpty?null:()=>exportRows(visible),child:const Text('Excel oluştur'))])),
