@@ -17,3 +17,11 @@ String visibleNote(dynamic raw){
  }
  return result.join('\n');
 }
+
+String compactPhone(dynamic raw) {
+ final s=raw?.toString()??'';
+ var n=s.replaceAll(RegExp(r'\D'),'');
+ if(n.length==12 && n.startsWith('90'))n=n.substring(2);
+ if(n.length==11 && n.startsWith('0'))n=n.substring(1);
+ return n.length==10?'${n.substring(0,3)}-${n.substring(3,6)}-${n.substring(6)}':s;
+}

@@ -61,7 +61,7 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
       case 'overdue': q=q.lt('follow_up_date',today); break;
       case 'unanswered': q=q.eq('outcome','unanswered'); break;
     }
-    final rows = await q.order('follow_up_date').limit(300).timeout(const Duration(seconds:10));
+    final rows = await q.order('follow_up_date',ascending:true).limit(300).timeout(const Duration(seconds:10));
     return List<Map<String,dynamic>>.from(rows);
   }
   Widget _cardCallbacks() => FutureBuilder<List<Map<String,dynamic>>>(
@@ -77,7 +77,7 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
         ...rows.map((r)=>ListTile(
           leading:Icon(widget.mode=='blacklist'?Icons.block:Icons.phone_callback_outlined),
           title:Text(r['full_name']?.toString()??'Müşteri'),
-          subtitle:Text([r['phone'],if(r['follow_up_date']!=null)DateFormat('dd.MM.yyyy').format(DateTime.parse(r['follow_up_date'])),firstName(r['author_name']),visibleNote(r['reason']??r['body'])].where((v)=>v!=null&&v.toString().isNotEmpty).join(' · ')),
+          subtitle:Text([compactPhone(r['phone']),if(r['follow_up_date']!=null)DateFormat('dd.MM.yyyy').format(DateTime.parse(r['follow_up_date'])),firstName(r['author_name']),visibleNote(r['reason']??r['body'])].where((v)=>v!=null&&v.toString().isNotEmpty).join(' · ')),
           trailing:const Icon(Icons.chevron_right),
           onTap:() async { final role=ref.read(authControllerProvider).profile?.role; final prefix=role==AppRole.secretary?'secretary':'manager'; await context.push('/$prefix/customers/${r['customer_id']}'); if(mounted) _refresh(); },
         )),
@@ -358,13 +358,12 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
   }
 
   String _leadSubtitle(SecretaryLead lead, String date) {
-    final parts = <String>[lead.phone, _outcomeLabel(lead.outcomeCode)];
+    final parts = <String>[compactPhone(lead.phone), _outcomeLabel(lead.outcomeCode)];
     if (lead.interestType?.trim().isNotEmpty == true) parts.add(_interestLabel(lead.interestType));
     if ((lead.quotedPrice ?? 0) > 0) parts.add('Fiyat: ₺${NumberFormat('#,##0.##', 'tr_TR').format(lead.quotedPrice)}');
     if (lead.referenceName?.trim().isNotEmpty == true) parts.add('Referans: ${lead.referenceName}');
-    if (lead.source?.trim().isNotEmpty == true) parts.add('Kaynak: ${lead.source}');
     final line2 = <String>[date];
-    if (lead.note?.trim().isNotEmpty == true) line2.add(lead.note!.trim());
+    if (visibleNote(lead.note).isNotEmpty) line2.add(visibleNote(lead.note));
     return '${parts.join(' • ')}\n${line2.join(' • ')}';
   }
 

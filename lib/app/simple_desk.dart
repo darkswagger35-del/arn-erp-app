@@ -133,7 +133,7 @@ class _Desk extends State<SimpleDesk>{
  static const states={'pending':'Bekliyor','completed':'Yapıldı','could_not_complete':'Yapılmadı','deferred':'Tehir'};
  String status(Rec r)=>states[r['status']]??'Bekliyor';
  Future<void> changeStatus(Rec r,String next)async{
- if(saving||states[next]==status(r))return;
+ if(saving||(states[next]==status(r)&&next!='deferred'))return;
  DateTime? date;
  if(next=='deferred'){
  final now=DateTime.now();
