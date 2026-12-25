@@ -7,7 +7,6 @@ import '../../../core/auth/app_role.dart';
 import '../../../core/auth/auth_provider.dart';
 import '../../../core/widgets/management_shell.dart';
 import '../../maintenance/data/maintenance_repository.dart';
-import '../../operations/data/operations_providers.dart';
 import '../../secretary_crm/data/secretary_crm_provider.dart';
 import '../../secretary_crm/data/secretary_crm_repository.dart';
 import '../../settings/data/company_app_settings.dart';
@@ -24,13 +23,13 @@ class _SecretaryDashboardData {
     required this.workspace,
     required this.counts,
     required this.latestLeads,
-    required this.maintenance,
+    required this.partial,
     required this.performance,
   });
   final Map<String, dynamic> workspace;
   final SecretaryFollowUpCounts counts;
   final List<SecretaryLead> latestLeads;
-  final List<MaintenanceReminder> maintenance;
+  final bool partial;
   final Map<String, num> performance;
 }
 
@@ -50,58 +49,43 @@ class _SecretaryDashboardScreenState extends ConsumerState<SecretaryDashboardScr
     _future = _load();
   }
 
-  static const _emptyCounts = SecretaryFollowUpCounts(
-    newCount: 0,
-    nowCount: 0,
-    todayCount: 0,
-    unansweredCount: 0,
-    futureCount: 0,
-    overdueCount: 0,
-    trackingCount: 0,
-    closedCount: 0,
-    wonToday: 0,
-    callsToday: 0,
-  );
+  late Future<List<MaintenanceReminder>> _maintenanceFuture;
 
-  Future<T> _safe<T>(Future<T> future, T fallback) async {
-    try {
-      return await future.timeout(const Duration(seconds: 5));
-    } catch (error) {
-      debugPrint('Sekreter paneli veri yükleme uyarısı: $error');
-      return fallback;
-    }
+  Future<List<MaintenanceReminder>> _preview() async {
+    final repo = MaintenanceRepository(ref.read(secretaryCrmRepositoryProvider).client);
+    final settings = await ref.read(companyAppSettingsProvider.future);
+    return repo.getUpcoming(days: settings.maintenanceReminderDays, limit: 5,
+      latest: settings.onlyLatestProductMaintenance, overdue: settings.showOverdueMaintenances,
+      hideZero: settings.hideProductsWithoutMaintenance);
   }
 
   Future<_SecretaryDashboardData> _load() async {
     final crm = ref.read(secretaryCrmRepositoryProvider);
-    final maintenanceRepository = MaintenanceRepository(crm.client);
-
-    // V63: Bir Supabase sorgusu takılırsa tüm sekreter panelini sonsuza kadar
-    // kilitlemiyoruz. Her bölüm bağımsız yüklenir ve 3 sn sonra güvenli varsayılanla
-    // devam eder. Böylece menüler ve çalışan diğer bölümler kullanılabilir kalır.
-    final results = await Future.wait<Object>([
-      _safe<Map<String, dynamic>>(
-        ref.read(operationsRepositoryProvider).dashboardWorkspace(selectedDate: _selectedDate),
-        <String, dynamic>{
-          'today_jobs': <Map<String, dynamic>>[],
-          'selected_completed': 0,
-          'selected_cancelled': 0,
-        },
-      ),
-      _safe<SecretaryFollowUpCounts>(crm.counts(), _emptyCounts),
-      _safe<List<SecretaryLead>>(crm.latestLeads(limit: 6), const <SecretaryLead>[]),
-      _safe<List<MaintenanceReminder>>(
-        maintenanceRepository.getUpcoming(days: 45, limit: 5),
-        const <MaintenanceReminder>[],
-      ),
-      _safe<Map<String, num>>(crm.todayServicePerformance(), const <String, num>{}),
+    final day = DateFormat('yyyy-MM-dd').format(_selectedDate);
+    _maintenanceFuture = _preview();
+    // Attach an error handler immediately, before the dashboard builds.
+    _maintenanceFuture.ignore();
+    bool partial = false;
+    Future<T> optional<T>(Future<T> request, T fallback) async {
+      try { return await request.timeout(const Duration(seconds: 4)); }
+      catch (_) { partial = true; return fallback; }
+    }
+    final results = await Future.wait<dynamic>([
+      crm.client.rpc('motus_secretary_home', params: {'p_day': day}).timeout(const Duration(seconds: 7)),
+      optional(crm.latestLeads(limit: 6), const <SecretaryLead>[]),
+      optional(crm.todayServicePerformance(), const <String,num>{}),
     ]);
+    final w = Map<String,dynamic>.from(results.first as Map);
+    int n(String key) => (w[key] as num).toInt();
     return _SecretaryDashboardData(
-      workspace: results[0] as Map<String, dynamic>,
-      counts: results[1] as SecretaryFollowUpCounts,
-      latestLeads: results[2] as List<SecretaryLead>,
-      maintenance: (results[3] as List<MaintenanceReminder>).take(5).toList(growable: false),
-      performance: results[4] as Map<String, num>,
+      workspace: w, partial: partial,
+      counts: SecretaryFollowUpCounts(
+        newCount:n('new_count'), nowCount:n('now_count'), todayCount:n('today_count'),
+        unansweredCount:n('unanswered_count'), futureCount:n('future_count'),
+        overdueCount:n('overdue_count'), trackingCount:n('tracking_count'),
+        closedCount:n('closed_count'), wonToday:n('won_today'), callsToday:n('calls_today')),
+      latestLeads: results[1] as List<SecretaryLead>,
+      performance: results[2] as Map<String,num>,
     );
   }
 
@@ -151,7 +135,7 @@ class _SecretaryDashboardScreenState extends ConsumerState<SecretaryDashboardScr
         future: _future,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) return const Center(child: CircularProgressIndicator());
-          if (snapshot.hasError) return Center(child: Text('Sekreter paneli yüklenemedi.\n${snapshot.error}', textAlign: TextAlign.center));
+          if (snapshot.hasError) return Center(child: FilledButton(onPressed: _refresh, child: const Text('Panel yüklenemedi · Tekrar dene')));
           final data = snapshot.data!;
           final workspace = data.workspace;
           final jobs = _maps(workspace['today_jobs']);
@@ -160,6 +144,7 @@ class _SecretaryDashboardScreenState extends ConsumerState<SecretaryDashboardScr
             child: ListView(
               padding: const EdgeInsets.all(20),
               children: [
+                if (data.partial) TextButton(onPressed: _refresh, child: const Text('Bazı veriler eksik · Yenile')),
                 if (showPanel('metrics')) _topMetrics(data, jobs),
                 if (showPanel('metrics') &&
                     (showPanel('today_jobs') ||
@@ -177,7 +162,12 @@ class _SecretaryDashboardScreenState extends ConsumerState<SecretaryDashboardScr
                   ];
                   final centerItems = <Widget>[
                     if (showPanel('follow_up')) _followUpPanel(data.counts),
-                    if (showPanel('upcoming_maintenance')) _maintenancePanel(data.maintenance),
+                    if (showPanel('upcoming_maintenance')) FutureBuilder<List<MaintenanceReminder>>(
+                      future: _maintenanceFuture, builder: (context, snap) {
+                        if (snap.hasError) return TextButton(onPressed: _refresh, child: const Text('Bakım özeti alınamadı · Tekrar dene'));
+                        if (!snap.hasData) return const LinearProgressIndicator();
+                        return _maintenancePanel(snap.data!);
+                      }),
                   ];
                   final rightItems = <Widget>[
                     if (showPanel('quick_actions')) _quickActions(),
