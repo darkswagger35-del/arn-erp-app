@@ -1,3 +1,4 @@
+import 'simple_desk.dart' show SimpleDesk;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -414,19 +415,16 @@ final routerProvider = Provider<GoRouter>((ref) {
 
       GoRoute(
         path: '/manager/service-requests/pending',
-        builder: (context, state) => const ServiceRequestListScreen(
-          role: AppRole.manager,
-          initialStatus: ServiceRequestStatus.pending,
-        ),
+        builder: (context, state) => const SimpleDesk(mode:'jobs', role: AppRole.manager),
       ),
       // Manager customers
       GoRoute(
         path: '/manager/customers',
-        builder: (context, state) => CustomerListScreen(role: AppRole.manager),
+        builder: (context, state) => SimpleDesk(role: AppRole.manager),
       ),
       GoRoute(
         path: '/manager/customers/new',
-        builder: (context, state) => CustomerFormScreen(role: AppRole.manager),
+        builder: (context, state) => SimpleDesk(mode: 'new',role: AppRole.manager),
       ),
       GoRoute(
         path: '/manager/customers/:customerId',
@@ -447,11 +445,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/manager/service-requests',
         builder: (context, state) =>
-            const ServiceRequestListScreen(role: AppRole.manager),
+            const SimpleDesk(mode:'jobs', role: AppRole.manager),
       ),
       GoRoute(
         path: '/manager/service-requests/new/:customerId',
-        builder: (context, state) => ServiceRequestFormScreen(
+        builder: (context, state) => SimpleDesk(mode:'new',
           role: AppRole.manager,
           customerId: state.pathParameters['customerId'] ?? '',
         ),
@@ -466,12 +464,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/secretary/customers',
         builder: (context, state) =>
-            CustomerListScreen(role: AppRole.secretary),
+            SimpleDesk(role: AppRole.secretary),
       ),
       GoRoute(
         path: '/secretary/customers/new',
         builder: (context, state) =>
-            CustomerFormScreen(role: AppRole.secretary),
+            SimpleDesk(mode: 'new',role: AppRole.secretary),
       ),
       GoRoute(
         path: '/secretary/customers/:customerId',
@@ -492,11 +490,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/secretary/service-requests',
         builder: (context, state) =>
-            const ServiceRequestListScreen(role: AppRole.secretary),
+            const SimpleDesk(mode:'jobs', role: AppRole.secretary),
       ),
       GoRoute(
         path: '/secretary/service-requests/new/:customerId',
-        builder: (context, state) => ServiceRequestFormScreen(
+        builder: (context, state) => SimpleDesk(mode:'new',
           role: AppRole.secretary,
           customerId: state.pathParameters['customerId'] ?? '',
         ),
