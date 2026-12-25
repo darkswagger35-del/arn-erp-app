@@ -63,11 +63,11 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
       final page = List<Map<String,dynamic>>.from(await _client
           .from('motus_customer_notes')
           .select('id,kind,body,author_name,created_at,outcome,follow_up_date,edited_at')
-          .eq('company_id', company).eq('customer_id', customer)
+          .eq('company_id', company).eq('customer_id', customer).isFilter('removed_at',null)
           .order('created_at', ascending: false).order('id', ascending: false)
           .range(rows.length, rows.length + 99));
       if (page.isEmpty) break;
-      rows.addAll(page);
+      rows.addAll(page); if(page.length<100) break;
     }
     final latest = rows.where((r) => r['outcome'] != null || r['follow_up_date'] != null).firstOrNull;
     final date = DateTime.tryParse(latest?['follow_up_date']?.toString() ?? '');
@@ -178,12 +178,25 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
     final value=ctrl.text.trim(); ctrl.dispose();
     if(saved!=true || !mounted) return;
     try {
-      await _client.from('motus_customer_notes').update({'body':value.isEmpty ? _outcomes[outcome] : value,'outcome':outcome,'follow_up_date':follow==null?null:DateFormat('yyyy-MM-dd').format(follow!)}).eq('id',row['id']).eq('company_id',widget.companyId).eq('customer_id',widget.customerId).select('id').single();
+      await _client.from('motus_customer_notes').update({'kind':'note','body':value.isEmpty ? _outcomes[outcome] : value,'outcome':outcome,'follow_up_date':follow==null?null:DateFormat('yyyy-MM-dd').format(follow!)}).eq('id',row['id']).eq('company_id',widget.companyId).eq('customer_id',widget.customerId).select('id').single();
       if(mounted) setState(()=>_notes=_load());
     } catch (_) {if(mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Arama kaydı düzenlenemedi.')));}
   }
 
   bool get _canPickDate => _outcome != null && _outcome != 'wrong_number' && _outcome != 'do_not_call';
+  Future<void> _remove(Map<String,dynamic> row) async {
+    final customer=widget.customerId;
+    if(!widget.canWrite || await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Arama kaydı silinsin mi?'),content:const Text('Bu kayıt ortak geçmişten kaldırılacak.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Vazgeç')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Sil'))]))!=true || !mounted || customer!=widget.customerId) return;
+    try {
+      await _client.from('motus_customer_notes').update({'removed_at':DateTime.now().toUtc().toIso8601String()}).eq('id',row['id']).eq('company_id',widget.companyId).eq('customer_id',customer).select('id').single();
+      if(mounted) setState(()=>_notes=_load());
+    } catch (_) {
+      if(mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Kayıt silinemedi. Geçmişi yenileyin.')));
+    }
+  }
+
   List<String> get _legacyLines => (widget.existingNote ?? '')
       .split(RegExp(r'[\r\n]+'))
       .map((line) => line.trim().replaceFirst(RegExp(r'^Eski not:\s*', caseSensitive: false), '')
@@ -257,6 +270,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
       if (snapshot.connectionState != ConnectionState.done) return const LinearProgressIndicator();
       if (snapshot.hasError) return const Text('Arama geçmişi yüklenemedi. Yenileyin.');
       final rows = snapshot.data ?? const [];
+      if(rows.isEmpty && _legacyLines.isNotEmpty) return const SizedBox.shrink();
       if (rows.isEmpty) return const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Henüz arama veya not kaydı yok.'));
       return Column(children: rows.map((row) {
         final date = DateTime.tryParse(row['created_at']?.toString() ?? '')?.toLocal();
@@ -274,7 +288,8 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
               Text(row['author_name']?.toString() ?? 'Personel', style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF102033))),
               Text(when, style: const TextStyle(fontSize: 11, color: Color(0xFF65778A))),
               if(row['edited_at'] != null) const Text('Düzenlendi',style:TextStyle(fontSize:11,color:Colors.grey)),
-              if(widget.canWrite && row['kind']=='note') IconButton(tooltip:'Düzenle',icon:const Icon(Icons.edit_outlined,size:17),onPressed:()=>_editNote(row)),
+              if(widget.canWrite) IconButton(tooltip:'Düzenle',icon:const Icon(Icons.edit_outlined,size:17),onPressed:()=>_editNote(row)),
+              if(widget.canWrite) IconButton(tooltip:'Sil',icon:const Icon(Icons.delete_outline,color:Colors.red,size:18),onPressed:()=>_remove(row)),
             ]),
             if (outcome != null) ...[
               const SizedBox(height: 7),
@@ -289,7 +304,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
       }).toList());
     }),
     if (_legacyLines.isNotEmpty)
-      ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Önceki müşteri notları', style: TextStyle(fontSize: 13)),
+      ExpansionTile(initiallyExpanded:true,tilePadding: EdgeInsets.zero, title: const Text('Önceki müşteri notları', style: TextStyle(fontSize: 13)),
         children: _legacyLines.map((line) => Align(alignment: Alignment.centerLeft, child: Padding(padding: const EdgeInsets.all(4), child: Text(line)))).toList()),
   ]));
 
