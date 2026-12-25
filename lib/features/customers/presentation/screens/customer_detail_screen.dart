@@ -175,7 +175,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     final completedRequests = completedServiceRows.length;
     final completed = completedRequests + legacyHistory.length;
     final pending = data.services
-        .where((e) => const {'pending', 'assigned', 'in_progress'}.contains(e['status']?.toString()))
+        .where((e) => const {'pending','assigned','in_progress','approved','deferred'}.contains(e['status']?.toString()))
         .length;
     // Ciro ve toplam servis yalnızca GERÇEKTEN tamamlanan işlerden hesaplanır.
     // İptal/gidilemedi/açık talepler müşteri kartında not olarak tutulur ama satışa sayılmaz.
@@ -384,7 +384,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           icon: const Icon(Icons.add, size: 18), label: const Text('Tamamlanmış işlem ekle / düzenle')),
       ]),
     );
-    final openRows = data.services.where((r) => const {'pending','assigned','in_progress'}.contains(r['status'])).toList();
+    final openRows = data.services.where((r) => const {'pending','assigned','in_progress','approved','deferred'}.contains(r['status'])).toList();
     final open = <Widget>[
       if (openRows.isNotEmpty)
         Container(color: const Color(0xFFEDF4FC), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -401,7 +401,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
         child: Row(children: [
           Expanded(flex: 2, child: Text(_date(DateTime.tryParse((r['planned_date'] ?? r['created_at'])?.toString() ?? '')), style: const TextStyle(fontSize: 12))),
           Expanded(flex: 3, child: Text(r['planned_product_name']?.toString() ?? _serviceLabel(r['service_type']?.toString()), style: const TextStyle(fontWeight: FontWeight.w700))),
-          Expanded(flex: 2, child: Text(switch(r['status']) {'assigned' => 'Atandı', 'in_progress' => 'Sürüyor', _ => 'Bekliyor'}, style: const TextStyle(fontSize: 12))),
+          Expanded(flex: 2, child: Text(switch(r['status']) {'deferred'=>'Tehir','assigned' => 'Atandı', 'in_progress' => 'Sürüyor', _ => 'Bekliyor'}, style: const TextStyle(fontSize: 12))),
           Expanded(flex: 2, child: Text(r['created_by_name_snapshot']?.toString() ?? '—', style: const TextStyle(fontSize: 12))),
           SizedBox(width: 38, child: canEditCompleted ? IconButton(tooltip: 'Randevuyu düzenle', onPressed: () => _editServiceRecord(r), icon: const Icon(Icons.edit_outlined, size: 17)) : null),
         ]),
@@ -677,12 +677,12 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
 
   List<Widget> _openServiceWidgets(_CustomerCardData data) {
     final rows = data.services
-        .where((row) => const {'pending', 'assigned', 'in_progress'}.contains(row['status']?.toString()))
+        .where((row) => const {'pending','assigned','in_progress','approved','deferred'}.contains(row['status']?.toString()))
         .toList(growable: false);
     return rows.map((row) {
       final status = row['status']?.toString() ?? '';
       final label = switch (status) {
-        'assigned' => 'Teknikerde',
+        'deferred'=>'Tehir', 'assigned' => 'Teknikerde',
         'in_progress' => 'Devam ediyor',
         _ => 'Atama / planlama bekliyor',
       };

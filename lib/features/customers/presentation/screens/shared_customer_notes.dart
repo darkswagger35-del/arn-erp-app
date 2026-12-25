@@ -36,6 +36,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
   final _formKey = GlobalKey<FormState>();
   late Future<List<Map<String, dynamic>>> _notes;
   bool _busy = false;
+  String _reason='';
   bool _blocked = false;
   bool _blockLoaded = false;
   String? _outcome;
@@ -126,7 +127,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
     final company = widget.companyId;
     try {
       final row = await _client.from('motus_customer_blacklist').select('reason').eq('company_id', company).eq('customer_id', customer).maybeSingle().timeout(const Duration(seconds: 8));
-      if (mounted && widget.customerId == customer && widget.companyId == company) setState(() { _blocked = row != null; _blockLoaded = true; });
+      if (mounted && widget.customerId == customer && widget.companyId == company) setState(() { _reason=visibleNote(row?['reason']); _blocked = row != null; _blockLoaded = true; });
     } catch (_) { if (mounted) setState(() => _blockLoaded = false); }
   }
 
@@ -211,7 +212,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
   Widget _composer() => _panel(Form(key: _formKey, child: Column(
     crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children:[Expanded(child:_heading('Arama sonucu ve not')), if(_blockLoaded) OutlinedButton.icon(onPressed:_toggleBlock,icon:Icon(_blocked?Icons.check_circle_outline:Icons.block,size:16),label:Text(_blocked?'Kara listeden çıkar':'Kara listeye al'),style:OutlinedButton.styleFrom(foregroundColor:_blocked?Colors.green:Colors.red)) else IconButton(onPressed:_loadBlock,icon:const Icon(Icons.refresh),tooltip:'Kara liste durumunu yenile')]),
-      if(_blocked) const Padding(padding:EdgeInsets.only(top:8),child:Text('Kara listede · Otomatik arama ve bakım listelerinde gösterilmez.',style:TextStyle(color:Colors.red))),
+      if(_blocked) Padding(padding:const EdgeInsets.only(top:8),child:Text('Kara listede · $_reason',style:TextStyle(color:Colors.red))),
       const SizedBox(height: 14),
       LayoutBuilder(builder: (context, size) {
         final result = DropdownButtonFormField<String>(

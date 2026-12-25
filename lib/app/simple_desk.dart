@@ -45,6 +45,7 @@ class _Desk extends State<SimpleDesk>{
  final search=TextEditingController(), product=TextEditingController();
  List<Rec> rows=[],products=[],staff=[];List<int> counts=[];List<String> regions=[];
  int page=0,total=0,gen=0;bool busy=false,saving=false,assign=false,job=true;
+ List<String> catalog=[];
  String type='',state='',region='',person='',dateKind='Randevu günü',error='';
  DateTime? start,end;DateTime date=DateTime.now();
  final data=List.generate(9,(_)=>TextEditingController());
@@ -67,7 +68,7 @@ class _Desk extends State<SimpleDesk>{
  }else{
  final r=await db.rpc('motus_directory',params:{'p':{'q':search.text.trim(),'product':product.text.trim(),'state':state,'type':type,'region':region,'start':start==null?null:day(start!),'end':end==null?null:day(end!),'offset':page*50}}).timeout(const Duration(seconds:12));
  if(!mounted||g!=gen)return;
- rows=List<Rec>.from(r['rows']??[]);counts=List<int>.from(r['counts']);total=r['total'];regions=List<String>.from(r['regions']??[]);
+ catalog=List<String>.from(r['catalog']??[]);rows=List<Rec>.from(r['rows']??[]);counts=List<int>.from(r['counts']);total=r['total'];regions=List<String>.from(r['regions']??[]);
  }
  }catch(e){if(mounted&&g==gen)error='Kayıtlar yüklenemedi. ${e is PostgrestException?e.code??'':e.runtimeType}';}
  finally{if(mounted&&g==gen)setState(()=>busy=false);}
@@ -99,11 +100,11 @@ class _Desk extends State<SimpleDesk>{
  stats(labels,counts,(i){reset();if(i<2){type=i==0?'Sabit':'Reklam';}else{state=labels[i];}filter();}),
  panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
  line([heading('Müşteri arama ve filtreleme'),button('+ Yeni müşteri',()=>context.go('$prefix/customers/new')),TextButton(onPressed:()=>context.go('$prefix/customers/historical'),child:const Text('Eski müşteri kaydı')),if(widget.role==AppRole.manager)TextButton(onPressed:()=>context.go('/manager/excel-transfer'),child:const Text('Excel aktar'))]),
- const SizedBox(height:12),line([input('Müşteri adı / telefon',search,235),pick('Müşteri türü',type,['Sabit','Reklam'],(v)=>type=v,width:134),pick('Bölge',region,regions,(v)=>region=v),input('Ürün / işlem',product,155),calendar('Son işlem başlangıcı',start,(v)=>start=v),calendar('Son işlem bitişi',end,(v)=>end=v),pick('Durum',state,['Aktif','Pasif',...labels.skip(2)],(v)=>setState((){state=v;if(v=='Kara liste'||v=='Pasif')type='';}),width:185),button('Filtrele',filter),TextButton(onPressed:(){reset();filter();},child:const Text('Sıfırla'))])
+ const SizedBox(height:12),line([input('Müşteri adı / telefon',search,235),pick('Müşteri türü',type,['Sabit','Reklam'],(v)=>type=v,width:134),pick('Bölge',region,regions,(v)=>region=v),pick('Ürün / işlem',product.text,catalog,(v)=>product.text=v,width:185),calendar('Son işlem başlangıcı',start,(v)=>start=v),calendar('Son işlem bitişi',end,(v)=>end=v),pick('Durum',state,['Aktif','Pasif',...labels.skip(2)],(v)=>setState((){state=v;if(v=='Kara liste'||v=='Pasif')type='';}),width:185),button('Filtrele',filter),TextButton(onPressed:(){reset();filter();},child:const Text('Sıfırla'))])
  ])),
  panel(Column(children:[Row(children:[heading('Müşteri listesi'),const SizedBox(width:7),badge('$total kayıt',ink),const Spacer(),IconButton(onPressed:page>0&&!busy?(){page--;load();}:null,icon:const Icon(Icons.chevron_left)),Text('${page+1}'),IconButton(onPressed:!busy&&(page+1)*50<total?(){page++;load();}:null,icon:const Icon(Icons.chevron_right))]),
  grid(['Müşteri','Telefon','Bölge','Son ürün / işlem','Son işlem','Arama tarihi','Son not / arayan','Durum',''],[196,242,100,193,96,112,190,152,78],rows.map((r){
- final n=phone(r['phone']);final enabled=r['blocked']!=true&&digits(n).length==10;
+ final n=phone(r['phone']);final enabled=r['is_active']==true&&r['blocked']!=true&&digits(n).length==10;
  final name=r['full_name'].toString();
  final initials=name.trim().split(RegExp(r'\s+')).where((w)=>w.isNotEmpty).take(2).map((w)=>w[0].toUpperCase()).join();
  final blocked=r['blocked']==true;
@@ -112,7 +113,7 @@ class _Desk extends State<SimpleDesk>{
  final who=firstName(r['author_name']);
  return <Widget>[
  InkWell(onTap:()=>open(r['id']),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Row(children:[CircleAvatar(radius:14,backgroundColor:const Color(0xffdef5ee),child:Text(initials,style:const TextStyle(fontSize:11,color:Color(0xff00785b),fontWeight:FontWeight.w900))),const SizedBox(width:8),Expanded(child:Text(name,style:const TextStyle(color:ink,fontSize:13,fontWeight:FontWeight.w900)))]),const SizedBox(height:10),badge(r['ad']==true?'Reklam':'Sabit',blue)])),
- Row(children:[TextButton.icon(style:TextButton.styleFrom(backgroundColor:const Color(0xffe4f8fa),foregroundColor:const Color(0xff007b87),padding:const EdgeInsets.symmetric(horizontal:7)),onPressed:enabled?()=>launchUrl(Uri.parse('tel:+90${digits(n)}')):null,icon:const Icon(Icons.call,size:15),label:Text(n,style:const TextStyle(fontWeight:FontWeight.w900,fontSize:14))),const SizedBox(width:6),if(!blocked)FilledButton(style:FilledButton.styleFrom(backgroundColor:const Color(0xff087951),foregroundColor:Colors.white,padding:const EdgeInsets.symmetric(horizontal:10),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(8))),onPressed:enabled?()=>launchUrl(Uri.parse('https://wa.me/90${digits(n)}')):null,child:const Text('WhatsApp',style:TextStyle(fontWeight:FontWeight.bold,fontSize:12)))]),
+ Row(children:[TextButton.icon(style:TextButton.styleFrom(backgroundColor:const Color(0xffe4f8fa),foregroundColor:const Color(0xff007b87),padding:const EdgeInsets.symmetric(horizontal:7)),onPressed:enabled?()=>launchUrl(Uri.parse('tel:+90${digits(n)}')):null,icon:const Icon(Icons.call,size:15),label:Text(n,style:const TextStyle(fontWeight:FontWeight.w900,fontSize:14))),const SizedBox(width:6),if(!blocked&&r['is_active']==true)FilledButton(style:FilledButton.styleFrom(backgroundColor:const Color(0xff087951),foregroundColor:Colors.white,padding:const EdgeInsets.symmetric(horizontal:10),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(8))),onPressed:enabled?()=>launchUrl(Uri.parse('https://wa.me/90${digits(n)}')):null,child:const Text('WhatsApp',style:TextStyle(fontWeight:FontWeight.bold,fontSize:12)))]),
  txt(r['district']),txt(r['product']),txt(stamp(r['performed_at'])),txt(stamp(r['due'])),Tooltip(message:note,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[txt(note),if(who.isNotEmpty)Text(who,style:const TextStyle(color:Colors.blueGrey,fontSize:12))])),Align(alignment:Alignment.centerLeft,child:badge(label,blocked?Colors.red.shade800:r['state']=='İleri tarihli'?blue:ink)),OutlinedButton(style:OutlinedButton.styleFrom(padding:EdgeInsets.zero),onPressed:()=>open(r['id']),child:const Text('Detay →',style:TextStyle(fontSize:12)))];
  }).toList())]))]);
  }
