@@ -1,3 +1,4 @@
+import '../../../../app/note_text.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -35,6 +36,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
   final _formKey = GlobalKey<FormState>();
   late Future<List<Map<String, dynamic>>> _notes;
   bool _busy = false;
+  String _reason='';
   bool _blocked = false;
   bool _blockLoaded = false;
   String? _outcome;
@@ -125,7 +127,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
     final company = widget.companyId;
     try {
       final row = await _client.from('motus_customer_blacklist').select('reason').eq('company_id', company).eq('customer_id', customer).maybeSingle().timeout(const Duration(seconds: 8));
-      if (mounted && widget.customerId == customer && widget.companyId == company) setState(() { _blocked = row != null; _blockLoaded = true; });
+      if (mounted && widget.customerId == customer && widget.companyId == company) setState(() { _reason=visibleNote(row?['reason']); _blocked = row != null; _blockLoaded = true; });
     } catch (_) { if (mounted) setState(() => _blockLoaded = false); }
   }
 
@@ -141,18 +143,14 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
     ctrl.dispose();
     if (confirmed != true || !mounted) return;
     try {
-      if (wasBlocked) {
-        await _client.from('motus_customer_blacklist').delete().eq('company_id', widget.companyId).eq('customer_id', widget.customerId);
-      } else {
-        await _client.from('motus_customer_blacklist').insert({'company_id':widget.companyId,'customer_id':widget.customerId,'reason':reason.isEmpty ? 'Aranmayacak' : reason});
-      }
+      await _client.rpc('motus_set_blacklist',params:{'p_customer':widget.customerId,'p_block':!wasBlocked,'p_reason':reason});
       await _loadBlock();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(wasBlocked ? 'Kara listeden çıkarıldı.' : 'Kara listeye alındı.')));
     } catch (_) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Kara liste işlemi kaydedilemedi.'))); }
   }
 
   Future<void> _editNote(Map<String,dynamic> row) async {
-    final ctrl = TextEditingController(text: row['body']?.toString() ?? '');
+    final ctrl = TextEditingController(text: visibleNote(row['body']));
     String? outcome = row['outcome']?.toString();
     DateTime? follow = DateTime.tryParse(row['follow_up_date']?.toString() ?? '');
     final key = GlobalKey<FormState>();
@@ -197,13 +195,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
     }
   }
 
-  List<String> get _legacyLines => (widget.existingNote ?? '')
-      .split(RegExp(r'[\r\n]+'))
-      .map((line) => line.trim().replaceFirst(RegExp(r'^Eski not:\s*', caseSensitive: false), '')
-        .replaceAll(RegExp(r'\s*\|\s*Kaynak:.*$', caseSensitive: false), ''))
-      .where((line) => line.isNotEmpty && !RegExp(
-        r'^(MEHMET\s+(kaynak müşteri|geçmiş)|Kaynak:|Bakım periyodu:)',
-        caseSensitive: false).hasMatch(line)).toList();
+  List<String> get _legacyLines => visibleNote(widget.existingNote).split('\n').where((e)=>e.isNotEmpty).toList();
 
   Widget _panel(Widget child) => Container(
     decoration: BoxDecoration(color: Colors.white, border: Border.all(color: const Color(0xFFDCE6F0)),
@@ -216,7 +208,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
   Widget _composer() => _panel(Form(key: _formKey, child: Column(
     crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children:[Expanded(child:_heading('Arama sonucu ve not')), if(_blockLoaded) OutlinedButton.icon(onPressed:_toggleBlock,icon:Icon(_blocked?Icons.check_circle_outline:Icons.block,size:16),label:Text(_blocked?'Kara listeden çıkar':'Kara listeye al'),style:OutlinedButton.styleFrom(foregroundColor:_blocked?Colors.green:Colors.red)) else IconButton(onPressed:_loadBlock,icon:const Icon(Icons.refresh),tooltip:'Kara liste durumunu yenile')]),
-      if(_blocked) const Padding(padding:EdgeInsets.only(top:8),child:Text('Kara listede · Otomatik arama ve bakım listelerinde gösterilmez.',style:TextStyle(color:Colors.red))),
+      if(_blocked) Padding(padding:const EdgeInsets.only(top:8),child:Text('Kara listede · $_reason',style:TextStyle(color:Colors.red))),
       const SizedBox(height: 14),
       LayoutBuilder(builder: (context, size) {
         final result = DropdownButtonFormField<String>(
@@ -277,7 +269,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
         final when = date == null ? '' : DateFormat('dd.MM.yyyy HH:mm', 'tr_TR').format(date);
         final outcome = _outcomes[row['outcome']];
         final follow = DateTime.tryParse(row['follow_up_date']?.toString() ?? '');
-        final body = row['body']?.toString() ?? '';
+        final body = visibleNote(row['body']);
         return Container(
           width: double.infinity, margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(color: const Color(0xFFF4F8FC), borderRadius: BorderRadius.circular(9),
@@ -285,7 +277,7 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
               CircleAvatar(radius: 12, backgroundColor: const Color(0xFF2168CE), child: const Icon(Icons.person, size: 15, color: Colors.white)),
-              Text(row['author_name']?.toString() ?? 'Personel', style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF102033))),
+              Text(firstName(row['author_name'] ?? 'Personel'), style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF102033))),
               Text(when, style: const TextStyle(fontSize: 11, color: Color(0xFF65778A))),
               if(row['edited_at'] != null) const Text('Düzenlendi',style:TextStyle(fontSize:11,color:Colors.grey)),
               if(widget.canWrite) IconButton(tooltip:'Düzenle',icon:const Icon(Icons.edit_outlined,size:17),onPressed:()=>_editNote(row)),

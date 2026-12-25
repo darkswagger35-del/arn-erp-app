@@ -1,3 +1,4 @@
+import '../../../app/note_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -53,7 +54,7 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
     }
     if (widget.mode == 'closed' || widget.mode == 'won') return [];
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now().toUtc().add(const Duration(hours:3)));
-    dynamic q = client.from('motus_card_callbacks').select('customer_id,full_name,phone,body,author_name,outcome,follow_up_date');
+    dynamic q = client.from(widget.mode=='unanswered'?'motus_missed_calls':'motus_card_callbacks').select('customer_id,full_name,phone,body,author_name,outcome,follow_up_date');
     switch(widget.mode) {
       case 'today': case 'now': q=q.eq('follow_up_date',today); break;
       case 'future': q=q.gt('follow_up_date',today); break;
@@ -69,14 +70,14 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
       if(!snap.hasData) return const LinearProgressIndicator();
       final query = _searchController.text.trim().toLowerCase();
       final rows = snap.data!.where((r)=>[r['full_name'],r['phone'],r['body'],r['reason']].join(' ').toLowerCase().contains(query)).toList();
-      if(rows.isEmpty && widget.mode!='blacklist') return const SizedBox.shrink();
+      if(rows.isEmpty && widget.mode!='blacklist') return const ListTile(title:Text('Bu grupta müşteri kartından gelen takip yok.'));
       return Card(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Padding(padding:const EdgeInsets.all(16),child:Text(widget.mode=='blacklist'?'Kara listedeki müşteriler':'Müşteri geri aramaları',style:const TextStyle(fontWeight:FontWeight.bold,fontSize:17))),
+        Padding(padding:const EdgeInsets.all(16),child:Text(widget.mode=='blacklist'?'Kara listedeki müşteriler · ${rows.length}':'Müşteri geri aramaları · ${rows.length}',style:const TextStyle(fontWeight:FontWeight.bold,fontSize:17))),
         if(rows.isEmpty) const Padding(padding:EdgeInsets.all(16),child:Text('Kayıt bulunmuyor.')),
         ...rows.map((r)=>ListTile(
           leading:Icon(widget.mode=='blacklist'?Icons.block:Icons.phone_callback_outlined),
           title:Text(r['full_name']?.toString()??'Müşteri'),
-          subtitle:Text([r['phone'],r['follow_up_date'],r['author_name'],r['reason']??r['body']].where((v)=>v!=null&&v.toString().isNotEmpty).join(' · ')),
+          subtitle:Text([r['phone'],if(r['follow_up_date']!=null)DateFormat('dd.MM.yyyy').format(DateTime.parse(r['follow_up_date'])),firstName(r['author_name']),visibleNote(r['reason']??r['body'])].where((v)=>v!=null&&v.toString().isNotEmpty).join(' · ')),
           trailing:const Icon(Icons.chevron_right),
           onTap:() async { final role=ref.read(authControllerProvider).profile?.role; final prefix=role==AppRole.secretary?'secretary':'manager'; await context.push('/$prefix/customers/${r['customer_id']}'); if(mounted) _refresh(); },
         )),
@@ -97,7 +98,7 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
         'today' => 'Bugün Aranacak',
         'overdue' => 'Geciken Takipler',
         'now' => 'Şimdi Aranacak',
-        'future' => 'Yarın / Sonraki Gün',
+        'future' => 'İleri tarihli aramalar',
         _ => 'Takip Listesi',
       };
 
@@ -149,7 +150,7 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
               _filterPanel(),
               const SizedBox(height: 16),
               _cardCallbacks(),
-              if(widget.mode != 'blacklist') Container(
+              if(widget.mode != 'blacklist' && rows.isNotEmpty) Container(
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(18),

@@ -1,3 +1,4 @@
+import '../../../../app/note_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -174,7 +175,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     final completedRequests = completedServiceRows.length;
     final completed = completedRequests + legacyHistory.length;
     final pending = data.services
-        .where((e) => const {'pending', 'assigned', 'in_progress'}.contains(e['status']?.toString()))
+        .where((e) => const {'pending','assigned','in_progress','approved','deferred'}.contains(e['status']?.toString()))
         .length;
     // Ciro ve toplam servis yalnızca GERÇEKTEN tamamlanan işlerden hesaplanır.
     // İptal/gidilemedi/açık talepler müşteri kartında not olarak tutulur ama satışa sayılmaz.
@@ -214,7 +215,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                   _info(Icons.phone_outlined, c.phone),
                   _info(Icons.email_outlined, c.email ?? '-'),
                   _info(Icons.location_on_outlined, '${c.city ?? '-'} / ${c.district ?? '-'}\n${c.address}'),
-                  if (!sharedCard) _info(Icons.notes_outlined, c.notes?.trim().isNotEmpty == true ? c.notes! : 'Not eklenmemiş'),
+                  if (!sharedCard) _info(Icons.notes_outlined, c.notes?.trim().isNotEmpty == true ? visibleNote(c.notes) : 'Not eklenmemiş'),
                 ]),
               ])),
             ]);
@@ -383,7 +384,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           icon: const Icon(Icons.add, size: 18), label: const Text('Tamamlanmış işlem ekle / düzenle')),
       ]),
     );
-    final openRows = data.services.where((r) => const {'pending','assigned','in_progress'}.contains(r['status'])).toList();
+    final openRows = data.services.where((r) => const {'pending','assigned','in_progress','approved','deferred'}.contains(r['status'])).toList();
     final open = <Widget>[
       if (openRows.isNotEmpty)
         Container(color: const Color(0xFFEDF4FC), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -400,7 +401,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
         child: Row(children: [
           Expanded(flex: 2, child: Text(_date(DateTime.tryParse((r['planned_date'] ?? r['created_at'])?.toString() ?? '')), style: const TextStyle(fontSize: 12))),
           Expanded(flex: 3, child: Text(r['planned_product_name']?.toString() ?? _serviceLabel(r['service_type']?.toString()), style: const TextStyle(fontWeight: FontWeight.w700))),
-          Expanded(flex: 2, child: Text(switch(r['status']) {'assigned' => 'Atandı', 'in_progress' => 'Sürüyor', _ => 'Bekliyor'}, style: const TextStyle(fontSize: 12))),
+          Expanded(flex: 2, child: Text(switch(r['status']) {'deferred'=>'Tehir','assigned' => 'Atandı', 'in_progress' => 'Sürüyor', _ => 'Bekliyor'}, style: const TextStyle(fontSize: 12))),
           Expanded(flex: 2, child: Text(r['created_by_name_snapshot']?.toString() ?? '—', style: const TextStyle(fontSize: 12))),
           SizedBox(width: 38, child: canEditCompleted ? IconButton(tooltip: 'Randevuyu düzenle', onPressed: () => _editServiceRecord(r), icon: const Icon(Icons.edit_outlined, size: 17)) : null),
         ]),
@@ -551,7 +552,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           ) ??
           DateTime.fromMillisecondsSinceEpoch(0);
       final completionNote = row['completion_note']?.toString().trim() ?? '';
-      final description = row['description']?.toString().trim() ?? '';
+      final description = visibleNote(row['description']);
       final rawItems = row['service_items'] is List
           ? List<Map<String, dynamic>>.from(row['service_items'] as List)
           : const <Map<String, dynamic>>[];
@@ -676,12 +677,12 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
 
   List<Widget> _openServiceWidgets(_CustomerCardData data) {
     final rows = data.services
-        .where((row) => const {'pending', 'assigned', 'in_progress'}.contains(row['status']?.toString()))
+        .where((row) => const {'pending','assigned','in_progress','approved','deferred'}.contains(row['status']?.toString()))
         .toList(growable: false);
     return rows.map((row) {
       final status = row['status']?.toString() ?? '';
       final label = switch (status) {
-        'assigned' => 'Teknikerde',
+        'deferred'=>'Tehir', 'assigned' => 'Teknikerde',
         'in_progress' => 'Devam ediyor',
         _ => 'Atama / planlama bekliyor',
       };
@@ -692,7 +693,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
       final price = (row['price'] as num?)?.toDouble() ?? 0;
       final technicianName = row['_technician_name']?.toString().trim() ?? '';
       final details = <String>[
-        row['description']?.toString().trim().isNotEmpty == true ? row['description'].toString().trim() : 'Not yok',
+        if(visibleNote(row['description']).isNotEmpty) visibleNote(row['description']),
         if (product.isNotEmpty) 'Ürün: $product${qty > 0 ? ' × ${qty.toStringAsFixed(qty == qty.roundToDouble() ? 0 : 2)}' : ''}',
         if (unit > 0) 'Birim: ${NumberFormat.currency(locale: 'tr_TR', symbol: '₺').format(unit)}',
         if (price > 0) 'Toplam: ${NumberFormat.currency(locale: 'tr_TR', symbol: '₺').format(price)}',
@@ -723,7 +724,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
         row['technician_unavailable_note']?.toString().trim(),
         row['cancellation_reason']?.toString().trim(),
         row['completion_note']?.toString().trim(),
-        row['description']?.toString().trim(),
+        visibleNote(row['description']),
       ].whereType<String>().firstWhere((v) => v.isNotEmpty, orElse: () => 'Not girilmemiş');
       final date = DateTime.tryParse((row['planned_date'] ?? row['updated_at'] ?? row['created_at'])?.toString() ?? '');
       return ListTile(
@@ -750,7 +751,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
       initialQuantity: (record['planned_quantity'] as num?)?.toDouble() ?? 0,
       initialUnitPrice: (record['planned_unit_price'] as num?)?.toDouble() ?? 0,
       initialPrice: (record['price'] as num?)?.toDouble() ?? 0,
-      initialDescription: record['description']?.toString() ?? '',
+      initialDescription: visibleNote(record['description']),
     );
     if (result == null || !mounted) return;
 

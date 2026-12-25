@@ -1,3 +1,4 @@
+import '../../../../app/note_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -29,6 +30,7 @@ class _CustomerFormScreenState extends ConsumerState<CustomerFormScreen> {
   final districtController = TextEditingController();
   final neighborhoodController = TextEditingController();
   final addressController = TextEditingController();
+  String _rawNote="";
   final notesController = TextEditingController();
   final registrationDateController = TextEditingController();
 
@@ -565,7 +567,7 @@ class _CustomerFormScreenState extends ConsumerState<CustomerFormScreen> {
       latitude: locationChanged ? null : existingCustomer?.latitude,
       longitude: locationChanged ? null : existingCustomer?.longitude,
       mapsUrl: locationChanged ? null : existingCustomer?.mapsUrl,
-      notes: notesController.text.trim(),
+      notes: notesController.text.trim()==visibleNote(_rawNote)?_rawNote:notesController.text.trim(),
       isActive: isActive,
       registrationDate: registrationDate,
     );
@@ -621,7 +623,7 @@ class _CustomerFormScreenState extends ConsumerState<CustomerFormScreen> {
     districtController.text = customer.district ?? '';
     neighborhoodController.text = customer.neighborhood ?? '';
     addressController.text = customer.address;
-    notesController.text = customer.notes ?? '';
+    _rawNote=customer.notes??'';notesController.text=visibleNote(_rawNote);
 
     setState(() {
       registrationDate = customer.registrationDate ?? customer.createdAt ?? DateTime.now();
@@ -642,7 +644,7 @@ class _CustomerFormScreenState extends ConsumerState<CustomerFormScreen> {
     districtController.clear();
     neighborhoodController.clear();
     addressController.clear();
-    notesController.clear();
+    _rawNote='';notesController.clear();
   }
 
   Future<void> _pickRegistrationDate() async {
