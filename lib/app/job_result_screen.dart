@@ -21,9 +21,26 @@ class JobResultScreen extends StatelessWidget {
     Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:900),child:Card(child:Padding(padding:const EdgeInsets.all(20),child:JobResultEditor(jobId:jobId, onAdvanced:()=>context.push('/technician/jobs/$jobId/advanced').then((value){if(value!=null&&context.mounted){if(context.canPop())context.pop(value);else context.go('/technician/jobs');}}),onSaved:(status){if(context.canPop()){context.pop(status);}else{context.go('/technician/jobs?refresh=${DateTime.now().millisecondsSinceEpoch}');}})))))
   ]));
 }
-Future<bool> showJobResult(BuildContext context,String id,{String? initialStatus})async{
- return await showDialog<bool>(context:context,barrierDismissible:false,builder:(ctx)=>Dialog(child:ConstrainedBox(
-  constraints:const BoxConstraints(maxWidth:820,maxHeight:740),child:SingleChildScrollView(padding:const EdgeInsets.all(22),child:JobResultEditor(jobId:id,initialStatus:initialStatus,onSaved:(_)=>Navigator.pop(ctx,true),onCancel:()=>Navigator.pop(ctx,false)))))??false;
+Future<bool> showJobResult(BuildContext context,String id,{String? initialStatus}) async {
+  final changed=await showDialog<bool>(
+    context:context,
+    barrierDismissible:false,
+    builder:(ctx)=>Dialog(
+      child:ConstrainedBox(
+        constraints:const BoxConstraints(maxWidth:820,maxHeight:740),
+        child:SingleChildScrollView(
+          padding:const EdgeInsets.all(22),
+          child:JobResultEditor(
+            jobId:id,
+            initialStatus:initialStatus,
+            onSaved:(_)=>Navigator.pop(ctx,true),
+            onCancel:()=>Navigator.pop(ctx,false),
+          ),
+        ),
+      ),
+    ),
+  );
+  return changed??false;
 }
 class _Item{
  _Item({this.id='',String quantity='1',String price='0'}):qty=TextEditingController(text:quantity),amount=TextEditingController(text:price);

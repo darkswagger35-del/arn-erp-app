@@ -304,6 +304,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     final lastCompleted = data.services.where((r) => r['status'] == 'completed').toList()
       ..sort((a,b) => (b['completed_at'] ?? b['created_at'] ?? '').toString().compareTo((a['completed_at'] ?? a['created_at'] ?? '').toString()));
     final lastRequest = lastCompleted.firstOrNull;
+    final recordedDates=lastCompleted.map((r)=>DateTime.tryParse(r['updated_at']?.toString()??'')).whereType<DateTime>().toList()..sort((a,b)=>b.compareTo(a));
     final requestDate = DateTime.tryParse((lastRequest?['completed_at'] ?? lastRequest?['created_at'] ?? '').toString());
     final lastItemNames = (lastRequest?['service_items'] as List? ?? const []).whereType<Map>()
       .map((item) => item['product_name']?.toString() ?? '').where((name) => name.isNotEmpty).join(' + ');
@@ -405,7 +406,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           Expanded(flex: 3, child: Text(r['planned_product_name']?.toString() ?? _serviceLabel(r['service_type']?.toString()), style: const TextStyle(fontWeight: FontWeight.w700))),
           Expanded(flex: 2, child: Text(switch(r['status']) {'deferred'=>'Tehir','assigned' => 'Atandı', 'in_progress' => 'Sürüyor', _ => 'Bekliyor'}, style: const TextStyle(fontSize: 12))),
           Expanded(flex: 2, child: Text(r['created_by_name_snapshot']?.toString() ?? '—', style: const TextStyle(fontSize: 12))),
-          SizedBox(width: 38, child: canEditCompleted ? IconButton(tooltip: 'Randevuyu düzenle', onPressed: () => _editServiceRecord(r), icon: const Icon(Icons.edit_outlined, size: 17)) : null),
+          SizedBox(width: 38, child: canEditCompleted ? IconButton(tooltip: 'İş sonucu gir', onPressed: () async {final saved=await showJobResult(context,r['id'].toString());if(mounted&&saved)setState(()=>_cardData=_loadCardData());}, icon: const Icon(Icons.fact_check_outlined, size: 17)) : null),
         ]),
       )),
     ];
@@ -471,7 +472,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
       const SizedBox(height: 12),
       SharedCustomerNotes(
         key: _notesKey, customerId: widget.customerId, companyId: c.companyId ?? '',
-        phone: c.phone, existingNote: c.notes, canWrite: canWrite,
+        phone: c.phone, existingNote: c.notes, canWrite: canWrite,lastCompletedAt:recordedDates.firstOrNull,
         leftBelow: history, rightBelow: right,
         onFollowUp: (value) { if (mounted && _followUpDate != value) setState(() => _followUpDate = value); },
       ),
