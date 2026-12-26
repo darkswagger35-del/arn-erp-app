@@ -1,3 +1,4 @@
+import '../../../../app/job_result_screen.dart';
 import '../../../../core/widgets/management_shell.dart' show WorkspaceNavigation;
 import '../../../../app/note_text.dart';
 import 'package:flutter/material.dart';
@@ -741,6 +742,12 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   Future<void> _editServiceRecord(Map<String, dynamic> record) async {
     final id = record['id']?.toString() ?? '';
     if (id.isEmpty) return;
+    // Recorded service items and financial entries cannot safely be changed through
+    // the old planned-job form. Display the actual result instead.
+    if (record['status']=='completed' && (record['service_items'] as List? ?? []).isNotEmpty) {
+      await showJobResult(context,id);
+      return;
+    }
 
     final result = await showServiceRequestEditDialog(
       context: context,
