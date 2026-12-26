@@ -447,6 +447,7 @@ class _ManagementSidebar extends ConsumerWidget {
           _SideItem(Icons.payments_outlined, 'Tahsilatlar', '/manager/payments'),
           _SideItem(Icons.account_balance_wallet_outlined, 'Kasa', '/manager/cash'),
           _SideItem(Icons.assessment_outlined, 'Raporlar', '/manager/reports'),
+          _SideItem(Icons.phone_in_talk_outlined, 'Arama performansı', '/manager/call-performance'),
         ],
       ),
       _SideGroup(
@@ -455,7 +456,6 @@ class _ManagementSidebar extends ConsumerWidget {
         children: [
           if (isPlatformAdmin) const _SideItem(Icons.apartment_rounded, 'MOTUS Firmaları', '/manager/platform-companies'),
           const _SideItem(Icons.manage_accounts_outlined, 'Kullanıcılar', '/manager/users'),
-          const _SideItem(Icons.block, 'Kara Liste', '/secretary/follow-ups/blacklist'),
           _SideItem(Icons.table_view_rounded, 'Excel Aktarım', '/manager/excel-transfer'),
           _SideItem(Icons.notifications_none_rounded, 'Bildirimler', '/notifications'),
           _SideItem(Icons.settings_outlined, 'Ayarlar', '/manager/settings'),
@@ -503,13 +503,6 @@ class _ManagementSidebar extends ConsumerWidget {
                             _sideTile(context, _SideItem(Icons.dashboard_outlined, 'Ana Sayfa', dashboardRoute), accentColor: accentColor, accentIconColor: accentIconColor),
                             _sideTile(context, _SideItem(Icons.people_alt_outlined, 'Müşteriler', '$prefix/customers'), accentColor: accentColor, accentIconColor: accentIconColor),
                             _sideTile(context, _SideItem(Icons.home_repair_service_outlined, 'Alınan işler', '$prefix/service-requests'), accentColor: accentColor, accentIconColor: accentIconColor),
-                            _sideTile(context, _SideItem(Icons.fact_check_outlined, 'Takip Listesi', '$prefix/follow-ups'), accentColor: accentColor, accentIconColor: accentIconColor),
-                            _sideTile(context, _SideItem(Icons.notifications_active_outlined, 'Bakımı Yaklaşanlar', '$prefix/maintenance'), accentColor: accentColor, accentIconColor: accentIconColor),
-                            _sideTile(context, _SideItem(Icons.person_add_alt, 'Yeni müşteri', '$prefix/customers/new'), accentColor: accentColor, accentIconColor: accentIconColor),
-                            _sideTile(context, _SideItem(Icons.schedule_rounded, 'Takiptekiler', '$prefix/follow-ups/tracking'), accentColor: accentColor, accentIconColor: accentIconColor),
-                            _sideTile(context, _SideItem(Icons.block_outlined, 'Kara Liste', '$prefix/follow-ups/blacklist'), accentColor: accentColor, accentIconColor: accentIconColor),
-                            _sideTile(context, _SideItem(Icons.cancel_outlined, 'Kapandı', '$prefix/follow-ups/closed'), accentColor: accentColor, accentIconColor: accentIconColor),
-                            _sideTile(context, _SideItem(Icons.bar_chart_rounded, 'Raporlar', '$prefix/reports'), accentColor: accentColor, accentIconColor: accentIconColor),
                           ]
                         : technicianItems.map((item) => _sideTile(context, item, accentColor: accentColor, accentIconColor: accentIconColor)).toList(),
               ),

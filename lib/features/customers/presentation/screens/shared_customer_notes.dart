@@ -17,7 +17,7 @@ class SharedCustomerNotes extends StatefulWidget {
   const SharedCustomerNotes({super.key, required this.customerId,
     required this.companyId, required this.phone, this.existingNote,
     required this.canWrite, required this.leftBelow, required this.rightBelow,
-    required this.onFollowUp});
+    required this.onFollowUp,this.lastCompletedAt});
   final String customerId;
   final String companyId;
   final String phone;
@@ -26,6 +26,7 @@ class SharedCustomerNotes extends StatefulWidget {
   final Widget leftBelow;
   final Widget rightBelow;
   final ValueChanged<DateTime?> onFollowUp;
+  final DateTime? lastCompletedAt;
 
   @override
   SharedCustomerNotesState createState() => SharedCustomerNotesState();
@@ -51,15 +52,23 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
     if (oldWidget.customerId != widget.customerId || oldWidget.companyId != widget.companyId) {
       _input.clear(); _outcome = null; _followUp = null;
       _notes = _load(); _blocked = false; _blockLoaded = false; _loadBlock();
-    }
+    } else if(oldWidget.lastCompletedAt!=widget.lastCompletedAt) { _notes=_load(); }
   }
   @override
   void dispose() { _input.dispose(); super.dispose(); }
+
+  Future<List<Map<String,dynamic>>> _loadLinked(String customer) async {
+    try {
+      final legacy=await _client.rpc('motus_linked_lead_notes',params:{'p_customer':customer}).timeout(const Duration(seconds:6));
+      return List<Map<String,dynamic>>.from(legacy as List);
+    } catch (_) {return [];}
+  }
 
   Future<List<Map<String, dynamic>>> _load() async {
     final company = widget.companyId;
     final customer = widget.customerId;
     if (company.isEmpty) throw StateError('Firma doğrulanamadı');
+    final linked=_loadLinked(customer);
     final rows = <Map<String, dynamic>>[];
     while (true) {
       final page = List<Map<String,dynamic>>.from(await _client
@@ -67,15 +76,24 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
           .select('id,kind,body,author_name,created_at,outcome,follow_up_date,edited_at')
           .eq('company_id', company).eq('customer_id', customer).isFilter('removed_at',null)
           .order('created_at', ascending: false).order('id', ascending: false)
-          .range(rows.length, rows.length + 99));
+          .range(rows.length, rows.length + 99).timeout(const Duration(seconds:10)));
       if (page.isEmpty) break;
       rows.addAll(page); if(page.length<100) break;
     }
-    final latest = rows.where((r) => r['outcome'] != null || r['follow_up_date'] != null).firstOrNull;
+    // Preserve old customer-linked application notes without copying them or
+    // claiming a different author. New call records supersede old follow-ups.
+    final legacyRows=await linked;
+    final callRows=rows.any((r)=>r['outcome']!=null)?rows:legacyRows;
+    final latest = callRows.where((r) {
+      final recorded=DateTime.tryParse(r['created_at']?.toString()??'');
+      return (r['outcome'] != null || r['follow_up_date'] != null) && (widget.lastCompletedAt==null||(recorded!=null&&recorded.isAfter(widget.lastCompletedAt!)));
+    }).firstOrNull;
     final date = DateTime.tryParse(latest?['follow_up_date']?.toString() ?? '');
     if (mounted && widget.customerId == customer && widget.companyId == company) {
       widget.onFollowUp(date);
     }
+    rows.addAll(legacyRows);
+    rows.sort((a,b)=>(b['created_at']??'').toString().compareTo((a['created_at']??'').toString()));
     return rows;
   }
 
@@ -280,8 +298,8 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
               Text(firstName(row['author_name'] ?? 'Personel'), style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF102033))),
               Text(when, style: const TextStyle(fontSize: 11, color: Color(0xFF65778A))),
               if(row['edited_at'] != null) const Text('Düzenlendi',style:TextStyle(fontSize:11,color:Colors.grey)),
-              if(widget.canWrite) IconButton(tooltip:'Düzenle',icon:const Icon(Icons.edit_outlined,size:17),onPressed:()=>_editNote(row)),
-              if(widget.canWrite) IconButton(tooltip:'Sil',icon:const Icon(Icons.delete_outline,color:Colors.red,size:18),onPressed:()=>_remove(row)),
+              if(widget.canWrite&&row['legacy']!=true) IconButton(tooltip:'Düzenle',icon:const Icon(Icons.edit_outlined,size:17),onPressed:()=>_editNote(row)),
+              if(widget.canWrite&&row['legacy']!=true) IconButton(tooltip:'Sil',icon:const Icon(Icons.delete_outline,color:Colors.red,size:18),onPressed:()=>_remove(row)),
             ]),
             if (outcome != null) ...[
               const SizedBox(height: 7),
@@ -313,4 +331,5 @@ class SharedCustomerNotesState extends State<SharedCustomerNotes> {
         right, const SizedBox(height: 12), widget.leftBelow]);
   });
 }
+
 

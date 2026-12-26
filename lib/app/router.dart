@@ -1,3 +1,5 @@
+import 'job_result_screen.dart';
+import 'call_performance_screen.dart';
 import '../core/widgets/management_shell.dart' show WorkspaceNavigation;
 import 'simple_desk.dart' show SimpleDesk;
 import 'package:flutter/material.dart';
@@ -167,6 +169,8 @@ String? resolveRouteRedirect({
     case '/manager/payments':
     case '/manager/cash':
     case '/manager/reports':
+    case '/manager/call-performance':
+    case '/secretary/reports':
     case '/manager/service-planning':
     case '/manager/service-documents':
     case '/manager/service-form-designer':
@@ -194,7 +198,6 @@ String? resolveRouteRedirect({
     case '/secretary/maintenance-assigned':
     case '/secretary/customers/historical':
     case '/secretary/follow-ups':
-    case '/secretary/reports':
       if (currentRole != AppRole.secretary &&
           currentRole != AppRole.manager &&
           currentRole != AppRole.admin) {
@@ -374,6 +377,10 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const CashRegisterScreen(role: AppRole.manager),
       ),
       GoRoute(
+        path: '/manager/call-performance',
+        builder: (context, state) => const CallPerformanceScreen(),
+      ),
+      GoRoute(
         path: '/manager/reports',
         builder: (context, state) => const ReportsScreen(),
       ),
@@ -402,7 +409,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/manager/maintenance',
-        builder: (context, state) => const UpcomingMaintenanceScreen(role: AppRole.manager),
+        redirect: (context,state) => '/manager/customers?group=${Uri.encodeComponent('Bakımı yaklaşan')}',
       ),
       GoRoute(
         path: '/manager/customers/historical',
@@ -422,7 +429,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       // Manager customers
       GoRoute(
         path: '/manager/customers',
-        builder: (context, state) => SimpleDesk(role: AppRole.manager),
+        builder: (context, state) => SimpleDesk(key:ValueKey(state.uri.toString()),role: AppRole.manager,initialGroup:state.uri.queryParameters['group']??''),
       ),
       GoRoute(
         path: '/manager/customers/new',
@@ -466,7 +473,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/secretary/customers',
         builder: (context, state) =>
-            SimpleDesk(role: AppRole.secretary),
+            SimpleDesk(key:ValueKey(state.uri.toString()),role: AppRole.secretary,initialGroup:state.uri.queryParameters['group']??''),
       ),
       GoRoute(
         path: '/secretary/customers/new',
@@ -518,28 +525,23 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/secretary/maintenance',
-        builder: (context, state) => const UpcomingMaintenanceScreen(role: AppRole.secretary),
+        redirect: (context,state) => '/secretary/customers?group=${Uri.encodeComponent('Bakımı yaklaşan')}',
       ),
       GoRoute(
         path: '/secretary/maintenance-assigned',
-        builder: (context, state) => const UpcomingMaintenanceScreen(
-          role: AppRole.secretary,
-          assignedOnly: true,
-        ),
+        redirect: (context,state) => '/secretary/customers?group=${Uri.encodeComponent('Bakımı yaklaşan')}',
       ),
       GoRoute(
         path: '/secretary/follow-ups',
-        builder: (context, state) => const SecretaryFollowUpScreen(),
+        redirect: (context,state) => '/secretary/customers',
       ),
       GoRoute(
         path: '/secretary/follow-ups/:mode',
-        builder: (context, state) => SecretaryFollowUpScreen(
-          mode: state.pathParameters['mode'] ?? 'all',
-        ),
+        redirect: (context,state) { final group=const {'today':'Bugün aranacak','future':'İleri tarihli','blacklist':'Kara liste','unanswered':'Cevapsız','overdue':'Geciken','closed':'Kapandı','tracking':'Cevapsız','now':'Bugün aranacak'}[state.pathParameters['mode']]??'';return '/secretary/customers?group=${Uri.encodeComponent(group)}';},
       ),
       GoRoute(
         path: '/secretary/reports',
-        builder: (context, state) => const SecretaryPerformanceScreen(),
+        redirect: (context, state) => '/manager/call-performance',
       ),
       GoRoute(
         path: '/technician/cash',
@@ -555,9 +557,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/technician/jobs/:serviceRequestId',
-        builder: (context, state) => ServiceExecutionScreen(
-          serviceRequestId: state.pathParameters['serviceRequestId'] ?? '',
-        ),
+        builder: (context,state) => JobResultScreen(jobId: state.pathParameters['serviceRequestId'] ?? ''),
+      ),
+
+      GoRoute(
+        path: '/technician/jobs/:serviceRequestId/advanced',
+        builder: (context,state) => ServiceExecutionScreen(serviceRequestId:state.pathParameters['serviceRequestId']??''),
       ),
 
       // Technician customers

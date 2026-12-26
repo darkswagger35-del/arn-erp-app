@@ -1,0 +1,171 @@
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../core/auth/app_role.dart';
+import '../core/widgets/management_shell.dart';
+import 'note_text.dart';
+
+const _types = {'maintenance':'Bakım','filter_change':'Filtre değişimi','new_installation':'Montaj / cihaz satışı','fault':'Arıza','repair':'Onarım','service':'Servis','other':'Diğer'};
+const _statuses = {'pending':'Bekliyor','completed':'Yapıldı','could_not_complete':'Yapılmadı','deferred':'Tehir'};
+typedef _Rec = Map<String,dynamic>;
+String _date(DateTime d)=>DateFormat('yyyy-MM-dd').format(d);
+DateTime _today()=>DateUtils.dateOnly(DateTime.now().toUtc().add(const Duration(hours:3)));
+String _money(num n)=>NumberFormat.currency(locale:'tr_TR',symbol:'₺').format(n);
+num? _number(String s)=>num.tryParse(s.trim().replaceAll(',','.'));
+
+class JobResultScreen extends StatelessWidget {
+  const JobResultScreen({super.key,required this.jobId});
+  final String jobId;
+  @override Widget build(BuildContext context)=>ManagementShell(role:AppRole.technician,title:'İş sonucu',child:ListView(padding:const EdgeInsets.all(18),children:[
+    Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:900),child:Card(child:Padding(padding:const EdgeInsets.all(20),child:JobResultEditor(jobId:jobId, onAdvanced:()=>context.push('/technician/jobs/$jobId/advanced').then((value){if(value!=null&&context.mounted){if(context.canPop())context.pop(value);else context.go('/technician/jobs');}}),onSaved:(status){if(context.canPop()){context.pop(status);}else{context.go('/technician/jobs?refresh=${DateTime.now().millisecondsSinceEpoch}');}})))))
+  ]));
+}
+Future<bool> showJobResult(BuildContext context,String id,{String? initialStatus}) async {
+  final changed=await showDialog<bool>(
+    context:context,
+    barrierDismissible:false,
+    builder:(ctx)=>Dialog(
+      child:ConstrainedBox(
+        constraints:const BoxConstraints(maxWidth:820,maxHeight:740),
+        child:SingleChildScrollView(
+          padding:const EdgeInsets.all(22),
+          child:JobResultEditor(
+            jobId:id,
+            initialStatus:initialStatus,
+            onSaved:(_)=>Navigator.pop(ctx,true),
+            onCancel:()=>Navigator.pop(ctx,false),
+          ),
+        ),
+      ),
+    ),
+  );
+  return changed??false;
+}
+class _Item{
+ _Item({this.id='',String quantity='1',String price='0'}):qty=TextEditingController(text:quantity),amount=TextEditingController(text:price);
+ String id;
+ final TextEditingController qty,amount;
+ void dispose(){qty.dispose();amount.dispose();}
+}
+class JobResultEditor extends StatefulWidget{
+ const JobResultEditor({super.key,required this.jobId,required this.onSaved,this.onCancel,this.initialStatus,this.onAdvanced});
+ final String jobId;final ValueChanged<String> onSaved;final VoidCallback? onCancel,onAdvanced;final String? initialStatus;
+ @override State<JobResultEditor> createState()=>_JobResultEditorState();
+}
+class _JobResultEditorState extends State<JobResultEditor>{
+ final db=Supabase.instance.client;
+ _Rec? details; bool loading=true,saving=false;
+ String error='',status='completed',type='maintenance',tech='',payment='open_account';
+ DateTime date=_today();
+ final note=TextEditingController(),collected=TextEditingController(text:'0');
+ final items=<_Item>[];
+ List<_Rec> _list(dynamic value)=>List<_Rec>.from((value as List?)??[]);
+ _Rec get job=>_Rec.from(details?['job']??{});
+ _Rec get result=>_Rec.from(details?['result']??{});
+ _Rec get plan=>_Rec.from(result['original_plan']??{'items':job['planned_items'],'product':job['planned_product_name'],'price':job['price'],'type':job['service_type'],'date':job['planned_date']});
+ bool get locked=>details?['locked']==true;
+ Map<String,String> get products=>{for(final e in _list(details?['products']))e['id'].toString():e['name'].toString()};
+ Map<String,String> get technicians=>{for(final e in _list(details?['technicians']))e['id'].toString():e['full_name'].toString()};
+ num get total=>items.fold<num>(0,(sum,i)=>sum+(_number(i.qty.text)??0)*(_number(i.amount.text)??0));
+ @override void initState(){super.initState();load();}
+ @override void dispose(){note.dispose();collected.dispose();for(final i in items){i.dispose();}super.dispose();}
+ Future<void> load()async{
+  setState((){loading=true;error='';});
+  try{
+   final data=await db.rpc('motus_job_result_details',params:{'p_id':widget.jobId}).timeout(const Duration(seconds:12));
+   if(!mounted)return;
+   details=_Rec.from(data);final j=job;
+   status=widget.initialStatus??(j['status']=='could_not_complete'?'could_not_complete':j['status']=='deferred'?'deferred':'completed');
+   type=_types.containsKey(result['actual_type']??j['service_type'])?(result['actual_type']??j['service_type']).toString():'other';
+   tech=technicians.containsKey(j['assigned_technician_id'])?j['assigned_technician_id'].toString():'';
+   if(tech.isEmpty&&technicians.length==1)tech=technicians.keys.first;
+   note.text=visibleNote(result['note']??j['completion_note']);
+   date=status=='deferred'?_today().add(const Duration(days:1)):_today();
+   for(final i in items){i.dispose();} items.clear();
+   final planned=_list(j['planned_items']);
+   for(final r in planned){
+    final id=r['product_id']?.toString()??'';
+    if(products.containsKey(id)&&!items.any((i)=>i.id==id))items.add(_Item(id:id,quantity:(r['quantity']??1).toString(),price:(r['unit_price']??0).toString()));
+   }
+   if(items.isEmpty){final id=j['planned_product_id']?.toString()??'';items.add(_Item(id:products.containsKey(id)?id:'',quantity:'1',price:(j['price']??0).toString()));}
+  }catch(e){error='İş bilgileri yüklenemedi.';}
+  finally{if(mounted)setState(()=>loading=false);}
+ }
+ Widget choice(String label,String value,Map<String,String> options,ValueChanged<String>? onChange)=>DropdownButtonFormField<String>(
+  key:ValueKey('$label-$value'),value:options.containsKey(value)?value:null,isExpanded:true,decoration:InputDecoration(labelText:label,border:const OutlineInputBorder()),
+  items:options.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis))).toList(),onChanged:onChange==null?null:(v){if(v!=null)onChange(v);});
+ Widget textField(String label,TextEditingController c,{int maxLines=1,bool numeric=false,VoidCallback? changed})=>TextField(controller:c,enabled:!saving,maxLines:maxLines,keyboardType:numeric?const TextInputType.numberWithOptions(decimal:true):TextInputType.text,decoration:InputDecoration(labelText:label,border:const OutlineInputBorder()),onChanged:(_)=>changed?.call());
+ Future<void> chooseDate()async{
+  final d=await showDatePicker(context:context,initialDate:date,firstDate:status=='deferred'?_today():DateTime(1990),lastDate:status=='deferred'?DateTime(2100):_today());
+  if(d!=null&&mounted)setState(()=>date=d);
+ }
+ Future<void> save()async{
+  if(saving||locked)return;
+  final amount=_number(collected.text);
+  String? issue;
+  if(status=='completed'){
+   if(tech.isEmpty)issue='İşi yapan teknisyeni seçin.';
+   else if(items.isEmpty||items.any((i)=>i.id.isEmpty||(_number(i.qty.text)??0)<=0||_number(i.amount.text)==null||_number(i.amount.text)! < 0)||items.map((i)=>i.id).toSet().length!=items.length)issue='Her ürün için geçerli adet ve fiyat girin; aynı ürünü tek satırda yazın.';
+   else if(amount==null||!amount.isFinite||amount<0||amount>total)issue='Tahsilat tutarını kontrol edin.';
+  }else if(status!='pending'&&note.text.trim().isEmpty){issue='Nedeni yazın.';}
+  if(issue!=null){setState(()=>error=issue!);return;}
+  setState((){saving=true;error='';});
+  try{
+   await db.rpc('motus_save_job_result',params:{'p':{'id':widget.jobId,'expected':job['updated_at'],'status':status,'type':type,'tech':tech,'date':_date(date),'note':note.text.trim(),'collected':status=='completed'?amount:0,'payment':payment,'items':status=='completed'?items.map((i)=>{'product_id':i.id,'quantity':_number(i.qty.text),'unit_price':_number(i.amount.text)}).toList():[]}});
+   if(mounted)widget.onSaved(status);
+  }catch(e){if(mounted)setState(()=>error=e is PostgrestException?e.message:'Sonuç kaydedilemedi; tekrar denemeden önce güncel kaydı kontrol edin.');}
+  finally{if(mounted)setState(()=>saving=false);}
+ }
+ @override Widget build(BuildContext context){
+  if(loading)return const Center(child:Padding(padding:EdgeInsets.all(30),child:CircularProgressIndicator()));
+  if(details==null)return Column(mainAxisSize:MainAxisSize.min,children:[Text(error),TextButton(onPressed:load,child:const Text('Tekrar dene')),if(widget.onCancel!=null)TextButton(onPressed:widget.onCancel,child:const Text('Kapat'))]);
+  final original=_list(plan['items']).map((e)=>e['product_name']).whereType<String>().join(' + ');
+  final dateText=DateTime.tryParse(plan['date']?.toString()??'');
+  return Column(crossAxisAlignment:CrossAxisAlignment.stretch,mainAxisSize:MainAxisSize.min,children:[
+   Row(children:[Expanded(child:Text('İş sonucu · ${details!['customer']}',style:Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight:FontWeight.w800))),if(widget.onCancel!=null)IconButton(onPressed:saving?null:widget.onCancel,icon:const Icon(Icons.close))]),
+   const SizedBox(height:12),
+   Container(padding:const EdgeInsets.all(14),decoration:BoxDecoration(color:const Color(0xffedf4fb),borderRadius:BorderRadius.circular(10)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+    const Text('İlk alınan iş',style:TextStyle(fontWeight:FontWeight.w800)),
+    const SizedBox(height:5),Text('${original.isEmpty?plan['product']??'Servis':original}  ·  ${_types[plan['type']]??''}  ·  ${_money(num.tryParse(plan['price'].toString())??0)}'),
+    if(dateText!=null)Text('Randevu: ${DateFormat('dd.MM.yyyy').format(dateText.toUtc().add(const Duration(hours:3)))}'),
+    if(visibleNote(job['description']).isNotEmpty)Text(visibleNote(job['description'])),
+   ])),
+   const SizedBox(height:16),
+   if(locked)...[
+    const Text('Kaydedilen sonuç',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold)),
+    for(final i in _list(details!['items']))Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Text('${i['product_name']} × ${i['quantity']}  ·  ${_money(num.tryParse(i['line_total'].toString())??0)}')),
+    Text('Toplam: ${_money(num.tryParse(job['price'].toString())??0)}',style:const TextStyle(fontWeight:FontWeight.bold)),
+    Text('Teknisyen: ${job['assigned_technician_name_snapshot']??technicians[tech]??'—'}'),
+    if(result['recorder']!=null)Text('Kaydeden: ${result['recorder']}'),
+    if(visibleNote(result['note']??job['completion_note']).isNotEmpty)Text(visibleNote(result['note']??job['completion_note'])),
+    const SizedBox(height:12),const Text('Tamamlanmış servis tekrar kaydedilemez.'),
+   ]else...[
+    choice('Sonuç',status,_statuses,saving?null:(v)=>setState((){status=v;date=v=='deferred'?_today().add(const Duration(days:1)):_today();})),
+    const SizedBox(height:12),
+    if(status=='completed')...[
+     Wrap(spacing:10,runSpacing:10,children:[SizedBox(width:230,child:choice('Yapılan işlem',type,_types,saving?null:(v)=>setState(()=>type=v))),SizedBox(width:230,child:choice('İşi yapan teknisyen',tech,technicians,saving?null:(v)=>setState(()=>tech=v))),OutlinedButton.icon(onPressed:saving?null:chooseDate,icon:const Icon(Icons.calendar_month),label:Text('İşlem: ${DateFormat('dd.MM.yyyy').format(date)}'))]),
+     const SizedBox(height:16),const Text('Gerçekte yapılan / satılan ürünler',style:TextStyle(fontSize:16,fontWeight:FontWeight.w800)),const SizedBox(height:8),
+     for(final i in items)Padding(key:ObjectKey(i),padding:const EdgeInsets.only(bottom:8),child:Wrap(spacing:8,runSpacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[
+      SizedBox(width:220,child:choice('Ürün',i.id,products,saving?null:(v)=>setState(()=>i.id=v))),
+      SizedBox(width:85,child:textField('Adet',i.qty,numeric:true,changed:()=>setState((){}))),
+      SizedBox(width:130,child:textField('Birim fiyat TL',i.amount,numeric:true,changed:()=>setState((){}))),
+      Text(_money((_number(i.qty.text)??0)*(_number(i.amount.text)??0)),style:const TextStyle(fontWeight:FontWeight.w700)),
+      IconButton(onPressed:saving||items.length==1?null:()=>setState((){items.remove(i);i.dispose();}),icon:const Icon(Icons.delete_outline),tooltip:'Ürünü kaldır')
+     ])),
+     Align(alignment:Alignment.centerLeft,child:TextButton.icon(onPressed:saving||items.length>=30?null:()=>setState(()=>items.add(_Item())),icon:const Icon(Icons.add),label:const Text('Ek ürün ekle'))),
+     Align(alignment:Alignment.centerRight,child:Text('Toplam: ${_money(total)}',style:const TextStyle(fontSize:22,fontWeight:FontWeight.w900,color:Color(0xff087951)))),
+     ExpansionTile(title:const Text('Tahsilat (isteğe bağlı)'),children:[Wrap(spacing:12,runSpacing:12,children:[SizedBox(width:200,child:textField('Tahsil edilen TL',collected,numeric:true)),SizedBox(width:200,child:choice('Ödeme şekli',payment,{'open_account':'Açık hesap','cash':'Nakit','card':'Kart','transfer':'Havale'},saving?null:(v)=>setState(()=>payment=v)))])]),
+    ],
+    if(status=='deferred')Align(alignment:Alignment.centerLeft,child:OutlinedButton.icon(onPressed:saving?null:chooseDate,icon:const Icon(Icons.calendar_month),label:Text('Yeni randevu: ${DateFormat('dd.MM.yyyy').format(date)}'))),
+    const SizedBox(height:12),
+    textField(status=='could_not_complete'?'Yapılmama nedeni':status=='deferred'?'Tehir nedeni':'İşlem notu',note,maxLines:3),
+    if(error.isNotEmpty)Padding(padding:const EdgeInsets.only(top:10),child:Text(error,style:TextStyle(color:Theme.of(context).colorScheme.error))),
+    const SizedBox(height:16),
+    FilledButton(onPressed:saving?null:save,child:Text(saving?'Kaydediliyor…':'Sonucu kaydet')),
+   ],
+   if(widget.onAdvanced!=null&&!locked)TextButton(onPressed:saving?null:widget.onAdvanced,child:const Text('Ayrıntılı servis formu')),
+   if(widget.onCancel!=null)TextButton(onPressed:saving?null:widget.onCancel,child:Text(locked?'Kapat':'Vazgeç'))
+  ]);
+ }
+}

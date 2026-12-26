@@ -1,3 +1,4 @@
+import 'job_result_screen.dart';
 import 'note_text.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -27,11 +28,35 @@ Widget field(String label,Widget w,[double width=185])=>SizedBox(width:width,chi
 const dec=InputDecoration(isDense:true,border:OutlineInputBorder(),contentPadding:EdgeInsets.symmetric(horizontal:10,vertical:13),filled:true,fillColor:Color(0xfff9fbfe));
 Widget pick(String label,String v,Iterable<String> values,ValueChanged<String> change,{double width=165,String empty='Tümü',Map<String,String>? names})=>field(label,DropdownButtonFormField<String>(key:ValueKey('$label-$v'),value:v,isExpanded:true,decoration:dec,items:{'',...values}.map((e)=>DropdownMenuItem(value:e,child:Text(e==''?empty:names?[e]??e,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:14,color:ink)))).toList(),onChanged:(x)=>change(x??'')),width);
 Widget line(List<Widget> children)=>Wrap(spacing:10,runSpacing:12,crossAxisAlignment:WrapCrossAlignment.end,children:children);
-Widget stats(List<String> labels,List<int> values,void Function(int) tap)=>LayoutBuilder(builder:(ctx,c){
- final n=c.maxWidth>990?labels.length:c.maxWidth>610?3:2;
+Widget stats(List<String> labels,List<int> values,void Function(int)? tap)=>LayoutBuilder(builder:(ctx,c){
+ final n=c.maxWidth>1550?labels.length:c.maxWidth>1100?(labels.length>6?4:labels.length):c.maxWidth>610?3:2;
+ final palette=<String,(Color,Color,IconData)>{
+  'Tüm müşteriler':(const Color(0xff0aaae4),blue,Icons.people),
+  'Bugün aranacak':(const Color(0xff16a9c3),const Color(0xff087d9c),Icons.phone_in_talk),
+  'Geciken':(const Color(0xffea8d48),const Color(0xffbd501b),Icons.warning_amber_rounded),
+  'Bakımı yaklaşan':(const Color(0xff38bba6),const Color(0xff008564),Icons.build_circle_outlined),
+  'Cevapsız':(const Color(0xffa56fec),const Color(0xff7443ce),Icons.phone_missed),
+  'İleri tarihli':(const Color(0xff7299ee),const Color(0xff4254c8),Icons.event),
+  'Kara liste':(const Color(0xffc86b77),const Color(0xffa43a4a),Icons.block),
+  'Kapandı':(const Color(0xff8e9aaa),const Color(0xff576577),Icons.check_circle_outline),
+  'Toplam iş':(const Color(0xff0aaae4),blue,Icons.assignment_outlined),
+  'Bekliyor':(const Color(0xffffad10),const Color(0xffcc650e),Icons.schedule),
+  'Yapıldı':(const Color(0xff18b978),const Color(0xff008564),Icons.check_circle),
+  'Yapılmadı':(const Color(0xffd98086),const Color(0xffa43a4a),Icons.cancel_outlined),
+  'Tehir':(const Color(0xffb24df4),const Color(0xff7443ce),Icons.event_repeat),
+ };
  return Padding(padding:const EdgeInsets.only(bottom:14),child:Wrap(spacing:10,runSpacing:10,children:List.generate(labels.length,(i){
- final color=[blue,const Color(0xff783ad8),const Color(0xffcc650e),const Color(0xffd5800b),const Color(0xff008564),const Color(0xff7443ce)][i];
- return InkWell(onTap:()=>tap(i),child:Container(width:(c.maxWidth-10*(n-1))/n,padding:const EdgeInsets.symmetric(horizontal:14,vertical:18),decoration:BoxDecoration(borderRadius:BorderRadius.circular(14),gradient:LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[[const Color(0xff0aaae4),const Color(0xffb24df4),const Color(0xffffad10),const Color(0xffffad10),const Color(0xff18b978),const Color(0xffb24df4)][i],color])),child:Row(children:[CircleAvatar(radius:18,backgroundColor:Colors.white24,child:Icon([Icons.people,Icons.campaign,Icons.block,Icons.phone,Icons.phone_missed,Icons.event][i],color:Colors.white,size:18)),const SizedBox(width:10),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(labels[i],style:const TextStyle(color:Colors.white,fontSize:12,fontWeight:FontWeight.w700)),Text(values.isEmpty?'…':NumberFormat.decimalPattern('tr_TR').format(values[i]),style:const TextStyle(color:Colors.white,fontSize:23,fontWeight:FontWeight.w900))]))])));
+ final colors=palette[labels[i]]??(const Color(0xff0aaae4),blue,Icons.bar_chart);
+ return InkWell(onTap:tap==null?null:()=>tap(i),child:Container(
+  width:(c.maxWidth-10*(n-1))/n,padding:const EdgeInsets.symmetric(horizontal:14,vertical:16),
+  decoration:BoxDecoration(borderRadius:BorderRadius.circular(14),gradient:LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[colors.$1,colors.$2])),
+  child:Row(children:[CircleAvatar(radius:18,backgroundColor:Colors.white24,child:Icon(colors.$3,color:Colors.white,size:18)),const SizedBox(width:10),
+   Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+    Text(labels[i],style:const TextStyle(color:Colors.white,fontSize:12,fontWeight:FontWeight.w700)),
+    Text(values.length<=i?'…':NumberFormat.decimalPattern('tr_TR').format(values[i]),style:const TextStyle(color:Colors.white,fontSize:23,fontWeight:FontWeight.w900))
+   ]))
+  ])
+ ));
  })));
 });
 Widget deskText(dynamic value,{int lines=3,bool bold=false,Color color=ink}) =>
@@ -74,8 +99,8 @@ bool deskSearch(String query,Iterable<dynamic> values) {
  return n.length>=3&&RegExp(r'^[+0-9\s().-]+$').hasMatch(q)&&values.any((v)=>digits(v).contains(n.startsWith('0')&&n.length==11?n.substring(1):n));
 }
 class SimpleDesk extends StatefulWidget{
- const SimpleDesk({super.key,required this.role,this.mode='customers',this.customerId});
- final AppRole role;final String mode;final String? customerId;
+ const SimpleDesk({super.key,required this.role,this.mode='customers',this.customerId,this.initialGroup=''});
+ final AppRole role;final String mode;final String? customerId;final String initialGroup;
  @override State<SimpleDesk> createState()=>_Desk();
 }
 class _Desk extends State<SimpleDesk>{
@@ -85,13 +110,13 @@ class _Desk extends State<SimpleDesk>{
  List<Rec> rows=[],products=[],staff=[];List<int> counts=[];List<String> regions=[];
  int page=0,total=0,gen=0;bool busy=false,saving=false,assign=false,job=true;
  List<String> catalog=[];
- String type='',state='',region='',person='',techFilter='',dateKind='Randevu günü',error='';
+ String state='',region='',person='',techFilter='',dateKind='Randevu günü',error='';
  DateTime? start,end;DateTime date=DateTime.now();
  final data=List.generate(9,(_)=>TextEditingController());
  final ids=List.filled(4,'');String service='maintenance';
  bool get jobs=>widget.mode=='jobs';
  bool get intake=>widget.mode=='new';
- @override void initState(){super.initState();if(!jobs&&!intake)type='Sabit';load();}
+ @override void initState(){super.initState();if(!jobs&&!intake)state=widget.initialGroup;load();}
  @override void dispose(){for(final c in [search,product,...data]){c.dispose();}super.dispose();}
  void msg(String t){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(t)));}
  Future<void> load()async{
@@ -106,7 +131,7 @@ class _Desk extends State<SimpleDesk>{
  catalog=rows.map(jobName).toSet().toList()..sort();
  regions=rows.map((e)=>e['district']?.toString()??'').where((e)=>e.isNotEmpty).toSet().toList()..sort();
  }else{
- final r=await db.rpc('motus_directory',params:{'p':{'q':search.text.trim(),'product':product.text.trim(),'state':state,'type':type,'region':region,'start':start==null?null:day(start!),'end':end==null?null:day(end!),'offset':page*50}}).timeout(const Duration(seconds:12));
+ final r=await db.rpc('motus_workspace_directory',params:{'p':{'q':search.text.trim(),'product':product.text.trim(),'state':state,'region':region,'start':start==null?null:day(start!),'end':end==null?null:day(end!),'offset':page*50}}).timeout(const Duration(seconds:12));
  if(!mounted||g!=gen)return;
  catalog=List<String>.from(r['catalog']??[]);rows=List<Rec>.from(r['rows']??[]);counts=List<int>.from(r['counts']);total=r['total'];regions=List<String>.from(r['regions']??[]);
  }
@@ -116,17 +141,17 @@ class _Desk extends State<SimpleDesk>{
  Future<List<Rec>> allJobs()async{
  final all=<Rec>[];
  while(true){
- final part=await db.from('motus_job_pool').select().order('planned_date',ascending:false).order('id').range(all.length,all.length+499);
+ final part=await db.from('motus_workspace_job_pool').select().order('planned_date',ascending:false).order('id').range(all.length,all.length+499);
  all.addAll(part);if(part.length<500)return all;
  }
  }
- void reset(){search.clear();product.clear();region=state=person=type=techFilter='';start=end=null;page=0;dateKind='Randevu günü';}
+ void reset(){search.clear();product.clear();region=state=person=techFilter='';start=end=null;page=0;dateKind='Randevu günü';}
  void filter(){page=0;if(jobs){setState((){});}else{load();}}
  Widget calendar(String label,DateTime? value,ValueChanged<DateTime> change)=>field(label,OutlinedButton.icon(onPressed:()async{
  final d=await showDatePicker(context:context,initialDate:value??DateTime.now(),firstDate:DateTime(1990),lastDate:DateTime(2100));if(d!=null&&mounted)setState(()=>change(d));},icon:const Icon(Icons.calendar_month,size:17),label:Text(value==null?'Tarih seç':stamp(day(value)))),155);
  Widget input(String label,TextEditingController c,[double w=200])=>field(label,TextField(controller:c,decoration:dec,onSubmitted:intake?null:(_)=>filter()),w);
  Future<void> open(String id)async{await context.push('$prefix/customers/$id');if(mounted)load();}
- @override Widget build(BuildContext context)=>ManagementShell(role:widget.role,title:intake?'Yeni müşteri / İş al':jobs?'Alınan işler':state.isNotEmpty?state:type=='Sabit'?'Sabit müşteriler':type=='Reklam'?'Reklam müşterileri':'Müşteriler',
+ @override Widget build(BuildContext context)=>ManagementShell(role:widget.role,title:intake?'Yeni müşteri / İş al':jobs?'Alınan işler':'Müşteriler',
  actions:[if(!intake)...[if(jobs)button('+ Yeni müşteri',()=>context.push('$prefix/customers/new')),IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh))]],
  child:ListView(padding:const EdgeInsets.all(18),children:[
  if(busy)const LinearProgressIndicator(),
@@ -135,14 +160,14 @@ class _Desk extends State<SimpleDesk>{
  ]));
  Widget badge(String label,Color color)=>Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:4),decoration:BoxDecoration(color:color.withAlpha(22),borderRadius:BorderRadius.circular(8)),child:Text(label,style:TextStyle(color:color,fontWeight:FontWeight.w700,fontSize:11)));
  Widget directory(){
- const labels=['Sabit müşteri','Reklam müşterisi','Kara liste','Arama zamanı geldi','Ulaşılamayan','İleri tarihli'];
+ const labels=['Tüm müşteriler','Bugün aranacak','Geciken','Bakımı yaklaşan','Cevapsız','İleri tarihli','Kara liste','Kapandı'];
  return Column(children:[
- stats(labels,counts,(i){reset();if(i<2){type=i==0?'Sabit':'Reklam';}else{state=labels[i];}filter();}),
+ stats(labels,counts,(i){reset();state=i==0?'':labels[i];filter();}),
  panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
  line([heading('Müşteri arama ve filtreleme'),button('+ Yeni müşteri',()=>context.push('$prefix/customers/new')),TextButton(onPressed:()=>context.push('$prefix/customers/historical'),child:const Text('Eski müşteri kaydı')),if(widget.role==AppRole.manager)TextButton(onPressed:()=>context.go('/manager/excel-transfer'),child:const Text('Excel aktar'))]),
- const SizedBox(height:12),line([input('Müşteri adı / telefon',search,235),pick('Müşteri türü',type,['Sabit','Reklam'],(v)=>type=v,width:134),pick('Bölge',region,regions,(v)=>region=v),pick('Ürün / işlem',product.text,catalog,(v)=>product.text=v,width:185),calendar('Son işlem başlangıcı',start,(v)=>start=v),calendar('Son işlem bitişi',end,(v)=>end=v),pick('Durum',state,['Aktif','Pasif',...labels.skip(2)],(v)=>setState((){state=v;if(v=='Kara liste'||v=='Pasif')type='';}),width:185),button('Filtrele',filter),TextButton(onPressed:(){reset();filter();},child:const Text('Sıfırla'))])
+ const SizedBox(height:12),line([input('Müşteri adı / telefon / not',search,235),pick('Bölge',region,regions,(v)=>region=v),pick('Ürün / işlem',product.text,catalog,(v)=>product.text=v,width:185),calendar('Son işlem başlangıcı',start,(v)=>start=v),calendar('Son işlem bitişi',end,(v)=>end=v),pick('Durum',state,['Aktif','Randevu var','Görüşüldü',...labels.skip(1)],(v)=>setState(()=>state=v),width:185),button('Filtrele',filter),TextButton(onPressed:(){reset();filter();},child:const Text('Sıfırla'))])
  ])),
- panel(Column(children:[Row(children:[heading('Müşteri listesi'),const SizedBox(width:7),badge('$total kayıt',ink),const Spacer(),IconButton(onPressed:page>0&&!busy?(){page--;load();}:null,icon:const Icon(Icons.chevron_left)),Text('${page+1}'),IconButton(onPressed:!busy&&(page+1)*50<total?(){page++;load();}:null,icon:const Icon(Icons.chevron_right))]),
+ panel(Column(children:[Row(children:[heading(state.isEmpty?'Müşteri listesi':state),const SizedBox(width:7),badge('$total kayıt',ink),const Spacer(),IconButton(onPressed:page>0&&!busy?(){page--;load();}:null,icon:const Icon(Icons.chevron_left)),Text('${page+1}'),IconButton(onPressed:!busy&&(page+1)*50<total?(){page++;load();}:null,icon:const Icon(Icons.chevron_right))]),
  grid(['Müşteri','Telefon','Bölge','Son ürün / işlem','Son işlem','Arama tarihi','Son not / arayan','Durum',''],[175,230,95,175,96,105,185,147,92],rows.map((r){
  final n=phone(r['phone']);final enabled=r['is_active']==true&&r['blocked']!=true&&digits(n).length==10;
  final name=r['full_name'].toString();
@@ -151,37 +176,29 @@ class _Desk extends State<SimpleDesk>{
  final note=visibleNote(r['note']);
  final who=firstName(r['author_name']);
  return <Widget>[
- deskPerson(name,category:r['ad']==true?'Reklam':'Sabit',onTap:()=>open(r['id'])),
+ deskPerson(name,onTap:()=>open(r['id'])),
  deskPhone(r['phone'],enabled:enabled,whatsapp:!blocked&&r['is_active']==true),
- txt(r['district']),txt(r['product']),txt(stamp(r['performed_at'])),txt(stamp(r['due'])),Tooltip(message:note,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[txt(note),if(who.isNotEmpty)Text(who,style:const TextStyle(color:Colors.blueGrey,fontSize:12))])),Align(alignment:Alignment.centerLeft,child:deskBadge(label,blocked?Colors.red.shade800:r['state']=='İleri tarihli'?blue:ink)),deskDetail(()=>open(r['id']))];
+ txt(r['district']),txt(r['product']),txt(stamp(r['performed_at'])),txt(stamp(r['due'])),Tooltip(message:note,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[txt(note),if(who.isNotEmpty)Text(who,style:const TextStyle(color:Colors.blueGrey,fontSize:12))])),Align(alignment:Alignment.centerLeft,child:deskBadge(label,blocked?Colors.red.shade800:switch(r['state']){'Geciken'=>Colors.red.shade800,'Bugün aranacak'=>Colors.orange.shade900,'İleri tarihli'=>blue,'Cevapsız'=>Colors.deepPurple,'Randevu var'=>Colors.teal,_=>ink})),deskDetail(()=>open(r['id']))];
  }).toList())]))]);
  }
  Widget txt(dynamic v)=>deskText(v);
  Widget grid(List<String> titles,List<double> widths,List<List<Widget>> cells)=>deskGrid(titles,widths,cells,busy:busy);
  String jobName(Rec r){
+ final actual=(r['actual_items'] as List? ?? []).map((e)=>e['product_name']).whereType<String>().join(' + ');
+ if(actual.isNotEmpty)return actual;
  final names=(r['planned_items'] as List? ?? []).map((e)=>e['product_name']).whereType<String>().join(' + ');
  return names.isEmpty?r['product']??types[r['service_type']]??'Servis':names;
  }
  static const states={'pending':'Bekliyor','completed':'Yapıldı','could_not_complete':'Yapılmadı','deferred':'Tehir'};
  String status(Rec r)=>states[r['status']]??'Bekliyor';
  Future<void> changeStatus(Rec r,String next)async{
- if(saving||(states[next]==status(r)&&next!='deferred'))return;
- DateTime? date;
- if(next=='deferred'){
- final now=DateTime.now();
- date=await showDatePicker(context:context,helpText:'Yeni randevu günü',initialDate:now.add(const Duration(days:1)),firstDate:DateUtils.dateOnly(now),lastDate:DateTime(2100));
- if(date==null||!mounted)return;
+ if(saving)return;
+ final changed=await showJobResult(context,r['id'].toString(),initialStatus:next);
+ if(mounted&&changed){msg('İş sonucu kaydedildi.');await load();}
  }
- final title=states[next]!;
- final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:Text(r['full_name']),content:Text('Yeni durum · $title'+(date==null?'':' · '+stamp(day(date!)))),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Vazgeç')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Kaydet'))]));
- if(!mounted||yes!=true)return;
- setState(()=>saving=true);
- try{
- final old=DateTime.tryParse(r['planned_date']?.toString()??'')?.toUtc().add(const Duration(hours:3));
- await db.rpc('motus_change_job_status',params:{'p_id':r['id'],'p_expected':r['updated_at'],'p_status':next,'p_date':date==null?null:day(date!)+'T'+(old==null?'09:00':DateFormat('HH:mm').format(old))+':00+03:00'});
- msg('Durum kaydedildi.');
- }catch(e){msg(e is PostgrestException?e.message:'Durum kaydedilemedi. Güncel kaydı kontrol edin.');}
- if(mounted){setState(()=>saving=false);await load();}
+ Future<void> viewResult(Rec r)async{
+ final changed=await showJobResult(context,r['id'].toString());
+ if(mounted&&changed){msg('İş sonucu kaydedildi.');await load();}
  }
  Widget statusMenu(Rec r)=>PopupMenuButton<String>(enabled:!saving,tooltip:'Durumu değiştir',onSelected:(v)=>changeStatus(r,v),itemBuilder:(_)=>states.entries.map((e)=>PopupMenuItem<String>(value:e.key,child:Text(e.value))).toList(),child:Row(children:[Flexible(child:deskBadge(status(r),switch(r['status']){'completed'=>Colors.teal,'deferred'=>Colors.indigo,'could_not_complete'=>Colors.red,_=>Colors.orange.shade900})),const Icon(Icons.expand_more,size:16)]));
  String technician(Rec r)=>staff.where((t)=>t['id']==r['tech']).firstOrNull?['full_name']??r['technician']??'Atanmadı';
@@ -249,7 +266,7 @@ class _Desk extends State<SimpleDesk>{
  Column(crossAxisAlignment:CrossAxisAlignment.start,children:[deskText([r['city'],r['district']].where((e)=>e!=null&&e.toString().isNotEmpty).join(' / '),bold:true),deskText(r['address'])]),
  deskText(jobName(r),bold:true),deskText('${NumberFormat.decimalPattern('tr_TR').format(num.tryParse(r['price'].toString())??0)} TL',bold:true,color:const Color(0xff087951)),
  deskText(firstName(r['staff'])),statusMenu(r),technicianMenu(r),
- Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Tooltip(message:[visibleNote(r['description']),visibleNote(r['appointment_message'])].where((s)=>s.isNotEmpty).join('\n'),child:deskText([visibleNote(r['description']),visibleNote(r['appointment_message'])].where((s)=>s.isNotEmpty).join(' · '))),const SizedBox(height:5),deskDetail(()=>open(r['customer_id']))])
+ Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Tooltip(message:[visibleNote(r['description']),visibleNote(r['appointment_message'])].where((s)=>s.isNotEmpty).join('\n'),child:deskText([visibleNote(r['description']),visibleNote(r['appointment_message'])].where((s)=>s.isNotEmpty).join(' · '))),const SizedBox(height:5),Wrap(spacing:4,runSpacing:4,children:[deskDetail(()=>open(r['customer_id'])),button(r['status']=='completed'?'Sonuç':'Sonuç gir',saving?null:()=>viewResult(r))])])
  ]).toList(),busy:busy)]))]);
  }
  Future<void> save()async{
