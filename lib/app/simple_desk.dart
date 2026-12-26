@@ -29,10 +29,34 @@ const dec=InputDecoration(isDense:true,border:OutlineInputBorder(),contentPaddin
 Widget pick(String label,String v,Iterable<String> values,ValueChanged<String> change,{double width=165,String empty='Tümü',Map<String,String>? names})=>field(label,DropdownButtonFormField<String>(key:ValueKey('$label-$v'),value:v,isExpanded:true,decoration:dec,items:{'',...values}.map((e)=>DropdownMenuItem(value:e,child:Text(e==''?empty:names?[e]??e,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:14,color:ink)))).toList(),onChanged:(x)=>change(x??'')),width);
 Widget line(List<Widget> children)=>Wrap(spacing:10,runSpacing:12,crossAxisAlignment:WrapCrossAlignment.end,children:children);
 Widget stats(List<String> labels,List<int> values,void Function(int)? tap)=>LayoutBuilder(builder:(ctx,c){
- final n=c.maxWidth>1100?(labels.length>6?4:labels.length):c.maxWidth>610?3:2;
+ final n=c.maxWidth>1550?labels.length:c.maxWidth>1100?(labels.length>6?4:labels.length):c.maxWidth>610?3:2;
+ final palette=<String,(Color,Color,IconData)>{
+  'Tüm müşteriler':(const Color(0xff0aaae4),blue,Icons.people),
+  'Bugün aranacak':(const Color(0xff16a9c3),const Color(0xff087d9c),Icons.phone_in_talk),
+  'Geciken':(const Color(0xffea8d48),const Color(0xffbd501b),Icons.warning_amber_rounded),
+  'Bakımı yaklaşan':(const Color(0xff38bba6),const Color(0xff008564),Icons.build_circle_outlined),
+  'Cevapsız':(const Color(0xffa56fec),const Color(0xff7443ce),Icons.phone_missed),
+  'İleri tarihli':(const Color(0xff7299ee),const Color(0xff4254c8),Icons.event),
+  'Kara liste':(const Color(0xffc86b77),const Color(0xffa43a4a),Icons.block),
+  'Kapandı':(const Color(0xff8e9aaa),const Color(0xff576577),Icons.check_circle_outline),
+  'Toplam iş':(const Color(0xff0aaae4),blue,Icons.assignment_outlined),
+  'Bekliyor':(const Color(0xffffad10),const Color(0xffcc650e),Icons.schedule),
+  'Yapıldı':(const Color(0xff18b978),const Color(0xff008564),Icons.check_circle),
+  'Yapılmadı':(const Color(0xffd98086),const Color(0xffa43a4a),Icons.cancel_outlined),
+  'Tehir':(const Color(0xffb24df4),const Color(0xff7443ce),Icons.event_repeat),
+ };
  return Padding(padding:const EdgeInsets.only(bottom:14),child:Wrap(spacing:10,runSpacing:10,children:List.generate(labels.length,(i){
- final color=[blue,const Color(0xff783ad8),const Color(0xffcc650e),const Color(0xffd5800b),const Color(0xff008564),const Color(0xff7443ce)][i%6];
- return InkWell(onTap:tap==null?null:()=>tap(i),child:Container(width:(c.maxWidth-10*(n-1))/n,padding:const EdgeInsets.symmetric(horizontal:14,vertical:18),decoration:BoxDecoration(borderRadius:BorderRadius.circular(14),gradient:LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[[const Color(0xff0aaae4),const Color(0xffb24df4),const Color(0xffffad10),const Color(0xffffad10),const Color(0xff18b978),const Color(0xffb24df4)][i%6],color])),child:Row(children:[CircleAvatar(radius:18,backgroundColor:Colors.white24,child:Icon([Icons.people,Icons.campaign,Icons.block,Icons.phone,Icons.phone_missed,Icons.event][i%6],color:Colors.white,size:18)),const SizedBox(width:10),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(labels[i],style:const TextStyle(color:Colors.white,fontSize:12,fontWeight:FontWeight.w700)),Text(values.isEmpty?'…':NumberFormat.decimalPattern('tr_TR').format(values[i]),style:const TextStyle(color:Colors.white,fontSize:23,fontWeight:FontWeight.w900))]))])));
+ final colors=palette[labels[i]]??(const Color(0xff0aaae4),blue,Icons.bar_chart);
+ return InkWell(onTap:tap==null?null:()=>tap(i),child:Container(
+  width:(c.maxWidth-10*(n-1))/n,padding:const EdgeInsets.symmetric(horizontal:14,vertical:16),
+  decoration:BoxDecoration(borderRadius:BorderRadius.circular(14),gradient:LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[colors.$1,colors.$2])),
+  child:Row(children:[CircleAvatar(radius:18,backgroundColor:Colors.white24,child:Icon(colors.$3,color:Colors.white,size:18)),const SizedBox(width:10),
+   Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+    Text(labels[i],style:const TextStyle(color:Colors.white,fontSize:12,fontWeight:FontWeight.w700)),
+    Text(values.length<=i?'…':NumberFormat.decimalPattern('tr_TR').format(values[i]),style:const TextStyle(color:Colors.white,fontSize:23,fontWeight:FontWeight.w900))
+   ]))
+  ])
+ ));
  })));
 });
 Widget deskText(dynamic value,{int lines=3,bool bold=false,Color color=ink}) =>
@@ -141,7 +165,7 @@ class _Desk extends State<SimpleDesk>{
  stats(labels,counts,(i){reset();state=i==0?'':labels[i];filter();}),
  panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
  line([heading('Müşteri arama ve filtreleme'),button('+ Yeni müşteri',()=>context.push('$prefix/customers/new')),TextButton(onPressed:()=>context.push('$prefix/customers/historical'),child:const Text('Eski müşteri kaydı')),if(widget.role==AppRole.manager)TextButton(onPressed:()=>context.go('/manager/excel-transfer'),child:const Text('Excel aktar'))]),
- const SizedBox(height:12),line([input('Müşteri adı / telefon',search,235),pick('Bölge',region,regions,(v)=>region=v),pick('Ürün / işlem',product.text,catalog,(v)=>product.text=v,width:185),calendar('Son işlem başlangıcı',start,(v)=>start=v),calendar('Son işlem bitişi',end,(v)=>end=v),pick('Durum',state,['Aktif','Randevu var','Görüşüldü',...labels.skip(1)],(v)=>setState(()=>state=v),width:185),button('Filtrele',filter),TextButton(onPressed:(){reset();filter();},child:const Text('Sıfırla'))])
+ const SizedBox(height:12),line([input('Müşteri adı / telefon / not',search,235),pick('Bölge',region,regions,(v)=>region=v),pick('Ürün / işlem',product.text,catalog,(v)=>product.text=v,width:185),calendar('Son işlem başlangıcı',start,(v)=>start=v),calendar('Son işlem bitişi',end,(v)=>end=v),pick('Durum',state,['Aktif','Randevu var','Görüşüldü',...labels.skip(1)],(v)=>setState(()=>state=v),width:185),button('Filtrele',filter),TextButton(onPressed:(){reset();filter();},child:const Text('Sıfırla'))])
  ])),
  panel(Column(children:[Row(children:[heading(state.isEmpty?'Müşteri listesi':state),const SizedBox(width:7),badge('$total kayıt',ink),const Spacer(),IconButton(onPressed:page>0&&!busy?(){page--;load();}:null,icon:const Icon(Icons.chevron_left)),Text('${page+1}'),IconButton(onPressed:!busy&&(page+1)*50<total?(){page++;load();}:null,icon:const Icon(Icons.chevron_right))]),
  grid(['Müşteri','Telefon','Bölge','Son ürün / işlem','Son işlem','Arama tarihi','Son not / arayan','Durum',''],[175,230,95,175,96,105,185,147,92],rows.map((r){
