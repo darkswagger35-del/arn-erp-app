@@ -7,6 +7,31 @@ import '../auth/auth_provider.dart';
 import '../auth/platform_admin_provider.dart';
 import '../../features/settings/data/company_app_settings.dart';
 
+/// Keeps back navigation within the active signed-in workspace. Routes opened
+/// with push keep their existing widget state; menu routes use the history.
+class WorkspaceNavigation {
+  static String? _session;
+  static final List<String> _paths=[];
+  static void reset(){_session=null;_paths.clear();}
+  static void visit(String session,String path){
+    if(_session!=session){_session=session;_paths.clear();}
+    if(_paths.isNotEmpty&&_paths.last==path)return;
+    if(_paths.length>1&&_paths[_paths.length-2]==path){_paths.removeLast();return;}
+    _paths.add(path);
+    if(_paths.length>60)_paths.removeAt(0);
+  }
+  static void back(BuildContext context,String path,String home){
+    if(!context.mounted)return;
+    if(context.canPop()){
+      if(_paths.isNotEmpty&&_paths.last==path)_paths.removeLast();
+      context.pop();
+      return;
+    }
+    if(_paths.isNotEmpty&&_paths.last==path)_paths.removeLast();
+    final target=_paths.isNotEmpty?_paths.last:home;
+    if(target!=path)context.go(target);
+  }
+}
 class ManagementShell extends ConsumerWidget {
   const ManagementShell({
     super.key,
@@ -60,7 +85,12 @@ class ManagementShell extends ConsumerWidget {
     final displayName = (authState.profile?.fullName.trim().isNotEmpty ?? false)
         ? authState.profile!.fullName.trim()
         : effectiveRole.label;
-    final currentPath = GoRouterState.of(context).uri.path;
+    final uri = GoRouterState.of(context).uri;
+    final currentPath = uri.path;
+    if(ModalRoute.of(context)?.isCurrent!=false&&authState.profile!=null){
+      WorkspaceNavigation.visit('${authState.profile!.id}:${authState.profile!.companyId}:${effectiveRole.name}',uri.toString());
+    }
+    void goBack()=>WorkspaceNavigation.back(context,uri.toString(),effectiveDashboardRoute);
     final platform = effectiveRole == AppRole.admin && (ref.watch(platformAdminStatusProvider).asData?.value ?? false);
     final sidebar = _ManagementSidebar(
       role: effectiveRole,
@@ -80,6 +110,7 @@ class ManagementShell extends ConsumerWidget {
             subtitle: subtitle,
             actions: actions,
             showMenuButton: !isDesktop,
+            onBackPressed: goBack,
             onMenuPressed: () => Scaffold.of(context).openDrawer(),
             dark: dark,
           ),
@@ -141,6 +172,7 @@ class ManagementShell extends ConsumerWidget {
                   subtitle: subtitle,
                   actions: actions,
                   showMenuButton: true,
+                  onBackPressed: goBack,
                   onMenuPressed: () => Scaffold.of(innerContext).openDrawer(),
                   dark: dark,
                 ),
@@ -210,6 +242,7 @@ class _ManagementHeader extends StatelessWidget {
     required this.actions,
     required this.showMenuButton,
     required this.onMenuPressed,
+    required this.onBackPressed,
     required this.dark,
   });
 
@@ -218,6 +251,7 @@ class _ManagementHeader extends StatelessWidget {
   final List<Widget> actions;
   final bool showMenuButton;
   final VoidCallback onMenuPressed;
+  final VoidCallback onBackPressed;
   final bool dark;
 
   @override
@@ -255,6 +289,7 @@ class _ManagementHeader extends StatelessWidget {
               icon: const Icon(Icons.menu_rounded),
             );
 
+        Widget backButton()=>IconButton(tooltip:'Önceki ekrana dön',onPressed:onBackPressed,icon:const Icon(Icons.arrow_back_rounded));
         final headerColor = dark ? const Color(0xFF0B1622) : Colors.white;
         final borderColor = dark ? const Color(0xFF203140) : const Color(0xFFE4EAF2);
 
@@ -273,6 +308,7 @@ class _ManagementHeader extends StatelessWidget {
                   children: [
                     if (showMenuButton) menuButton(),
                     if (showMenuButton) const SizedBox(width: 4),
+                    backButton(),
                     titleBlock(),
                   ],
                 ),
@@ -328,6 +364,7 @@ class _ManagementHeader extends StatelessWidget {
                 menuButton(),
                 const SizedBox(width: 6),
               ],
+              backButton(),
               titleBlock(),
               if (actions.isNotEmpty)
                 Flexible(
@@ -501,6 +538,7 @@ class _ManagementSidebar extends ConsumerWidget {
                     tooltip: 'Çıkış',
                     onPressed: () async {
                       await ref.read(authControllerProvider.notifier).signOut();
+                      WorkspaceNavigation.reset();
                       if (context.mounted) context.go('/login');
                     },
                     icon: const Icon(Icons.logout_rounded, color: Colors.white70, size: 20),
@@ -589,4 +627,5 @@ class _SideItem {
   final String label;
   final String route;
 }
+
 

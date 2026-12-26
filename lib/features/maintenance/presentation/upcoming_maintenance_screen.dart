@@ -1,3 +1,5 @@
+import '../../../app/simple_desk.dart' as desk;
+import '../../../app/note_text.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -65,7 +67,7 @@ class _UpcomingMaintenanceScreenState
     try {
       final repository = MaintenanceRepository(ref.read(supabaseClientProvider));
       if (ref.read(companyAppSettingsProvider).hasError) ref.invalidate(companyAppSettingsProvider);
-      final settings = await ref.read(companyAppSettingsProvider.future);
+      final settings = await ref.read(companyAppSettingsProvider.future).timeout(const Duration(seconds:10));
       if (!mounted || generation != _generation) return;
       final result = widget.assignedOnly && widget.role == AppRole.technician
         ? await repository.getAssignedToCurrentUser().timeout(const Duration(seconds: 12))
@@ -157,6 +159,8 @@ class _UpcomingMaintenanceScreenState
 
   Future<void> _showCustomerDetails(MaintenanceReminder item) async {
     final date = DateFormat('dd.MM.yyyy', 'tr_TR');
+    final notesFuture=ref.read(supabaseClientProvider).from('motus_customer_notes').select('body,author_name').eq('customer_id',item.customerId).isFilter('removed_at',null).order('created_at',ascending:false).limit(30).timeout(const Duration(seconds:8));
+    final legacy=visibleNote(item.customerNotes),maintenance=visibleNote(item.notes);
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -169,7 +173,7 @@ class _UpcomingMaintenanceScreenState
           width: 620,
           child: SingleChildScrollView(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              _DetailLine('Telefon', item.phone.isEmpty ? 'Telefon bilgisi yok' : item.phone),
+              _DetailLine('Telefon', item.phone.isEmpty ? 'Telefon bilgisi yok' : compactPhone(item.phone)),
               _DetailLine('E-posta', item.email.isEmpty ? '-' : item.email),
               _DetailLine('İl / İlçe', [item.city, item.district].where((e) => e.isNotEmpty).join(' / ').isEmpty ? '-' : [item.city, item.district].where((e) => e.isNotEmpty).join(' / ')),
               _DetailLine('Mahalle', item.neighborhood.isEmpty ? '-' : item.neighborhood),
@@ -178,8 +182,25 @@ class _UpcomingMaintenanceScreenState
               _DetailLine('Bakım / Ürün', item.productName),
               _DetailLine('Son İşlem', date.format(item.performedAt)),
               _DetailLine('Bakım Tarihi', date.format(item.nextMaintenanceDate)),
-              if (item.customerNotes.isNotEmpty) _DetailLine('Müşteri Notu', item.customerNotes),
-              if ((item.notes ?? '').trim().isNotEmpty) _DetailLine('Bakım Notu', item.notes!.trim()),
+              const Divider(height:24),
+              desk.heading('Müşteri notları'),
+              FutureBuilder<List<Map<String,dynamic>>>(future:notesFuture,builder:(context,snapshot){
+                if(snapshot.connectionState==ConnectionState.waiting)return const LinearProgressIndicator();
+                final entries=<String>{};
+                for(final row in snapshot.data??<Map<String,dynamic>>[]){
+                  final body=visibleNote(row['body']);
+                  if(body.isEmpty)continue;
+                  final who=firstName(row['author_name']);
+                  entries.add(who.isEmpty?body:'$who · $body');
+                }
+                if(legacy.isNotEmpty)entries.addAll(legacy.split('\n'));
+                if(maintenance.isNotEmpty)entries.addAll(maintenance.split('\n'));
+                return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+                  if(snapshot.hasError)const Text('Yeni notlar yüklenemedi; müşteri kartından tekrar deneyin.'),
+                  if(entries.isEmpty)const Padding(padding:EdgeInsets.symmetric(vertical:10),child:Text('Not bulunmuyor.')),
+                  for(final entry in entries)Container(margin:const EdgeInsets.only(top:8),padding:const EdgeInsets.all(10),decoration:BoxDecoration(color:const Color(0xfff3f7fc),borderRadius:BorderRadius.circular(8)),child:Text(entry,style:const TextStyle(fontSize:14,color:desk.ink))),
+                ]);
+              }),
             ]),
           ),
         ),
@@ -187,7 +208,7 @@ class _UpcomingMaintenanceScreenState
           OutlinedButton.icon(onPressed: item.phone.isEmpty ? null : () => _callCustomer(item), icon: const Icon(Icons.phone_outlined), label: const Text('Ara')),
           OutlinedButton.icon(onPressed: item.phone.isEmpty ? null : () => _sendWhatsApp(item), icon: const Icon(Icons.chat_outlined), label: const Text('WhatsApp')),
           if (item.customerId.isNotEmpty)
-            FilledButton.icon(onPressed: () { Navigator.pop(dialogContext); final prefix = widget.role == AppRole.secretary ? '/secretary' : '/manager'; context.go('$prefix/customers/${item.customerId}'); }, icon: const Icon(Icons.badge_outlined), label: const Text('Müşteri Kartı')),
+            FilledButton.icon(onPressed: () { Navigator.pop(dialogContext); final prefix = widget.role == AppRole.secretary ? '/secretary' : '/manager'; context.push('$prefix/customers/${item.customerId}'); }, icon: const Icon(Icons.badge_outlined), label: const Text('Müşteri Kartı')),
           TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Kapat')),
         ],
       ),
@@ -304,92 +325,43 @@ class _UpcomingMaintenanceScreenState
                   child: CustomScrollView(slivers: [
                     SliverToBoxAdapter(child: Column(children: [
                     if (_loading) const LinearProgressIndicator(),
-                    Row(children: [
-                      Expanded(child: _MaintenanceStat(label: 'Yaklaşan', value: upcomingCount, icon: Icons.notifications_active_outlined, tone: const Color(0xFFFFA726))),
-                      const SizedBox(width: 12),
-                      Expanded(child: _MaintenanceStat(label: 'Bugün', value: todayCount, icon: Icons.today_outlined, tone: const Color(0xFF3D8BFF))),
-                      const SizedBox(width: 12),
-                      Expanded(child: _MaintenanceStat(label: 'Geciken', value: overdueCount, icon: Icons.warning_amber_rounded, tone: const Color(0xFFE75252))),
-                      const SizedBox(width: 12),
-                      Expanded(child: _MaintenanceStat(label: 'Yüklenen', value: items.length, icon: Icons.fact_check_outlined, tone: const Color(0xFF16A77B))),
-                    ]),
-                    const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE1E8F0))),
-                      child: Column(children: [
-                        Row(children: [Expanded(child: TextField(controller: _searchField, onChanged: _searchChanged, decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Müşteri, telefon, adres veya ürün ara'))), const SizedBox(width: 10), PopupMenuButton<String>(tooltip: 'Filtreler', icon: const Icon(Icons.filter_alt_outlined), onSelected: (value) { if (value.startsWith('customer:')) setState(() => _customerState = value.split(':').last); if (value.startsWith('date:')) setState(() => _dateState = value.split(':').last); _load(); }, itemBuilder: (_) => [const PopupMenuItem(enabled: false, child: Text('Müşteri')), CheckedPopupMenuItem(value: 'customer:active', checked: _customerState == 'active', child: const Text('Aktif müşteriler')), CheckedPopupMenuItem(value: 'customer:all', checked: _customerState == 'all', child: const Text('Tümü')), const PopupMenuDivider(), const PopupMenuItem(enabled: false, child: Text('Bakım zamanı')), CheckedPopupMenuItem(value: 'date:all', checked: _dateState == 'all', child: const Text('Tümü')), CheckedPopupMenuItem(value: 'date:overdue', checked: _dateState == 'overdue', child: const Text('Gecikenler')), CheckedPopupMenuItem(value: 'date:today', checked: _dateState == 'today', child: const Text('Bugün')), CheckedPopupMenuItem(value: 'date:upcoming', checked: _dateState == 'upcoming', child: const Text('Yaklaşanlar'))]), const SizedBox(width: 6), OutlinedButton.icon(onPressed: _resetFilters, icon: const Icon(Icons.refresh), label: const Text('Temizle'))]),
-                        const SizedBox(height: 10),
-                        Align(alignment: Alignment.centerLeft, child: Text('Yaklaşan bakım aralığı: ${_appSettings.maintenanceReminderDays} gün • ${items.length} kayıt', style: const TextStyle(color: Color(0xFF728197), fontSize: 12))),
+                    desk.stats(['Yaklaşan','Bugün','Geciken','Yüklenen'],[upcomingCount,todayCount,overdueCount,items.length],(i){setState(()=>_dateState=['upcoming','today','overdue','all'][i]);_load();}),
+                    desk.panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                      desk.heading('Bakım arama ve filtreleme'),const SizedBox(height:12),
+                      desk.line([
+                        desk.field('Müşteri adı / telefon / ürün',TextField(controller:_searchField,onChanged:_searchChanged,decoration:desk.dec),300),
+                        desk.pick('Müşteri durumu',_customerState,['active','all'],(v){setState(()=>_customerState=v.isEmpty?'all':v);_load();},names:const {'active':'Aktif müşteriler','all':'Tümü'},width:188),
+                        desk.pick('Bakım zamanı',_dateState,['all','overdue','today','upcoming'],(v){setState(()=>_dateState=v.isEmpty?'all':v);_load();},names:const {'all':'Tümü','overdue':'Gecikenler','today':'Bugün','upcoming':'Yaklaşanlar'},width:185),
+                        desk.button('Filtrele',()=>_load()),TextButton(onPressed:_resetFilters,child:const Text('Sıfırla')),
                       ]),
-                    ),
-                    const SizedBox(height: 16),
+                      const SizedBox(height:10),Text('Bakım aralığı: ${_appSettings.maintenanceReminderDays} gün · ${items.length} yüklenen kayıt',style:const TextStyle(color:Color(0xFF65778A),fontSize:13)),
                     ])),
-                    if (items.isEmpty)
-                      SliverToBoxAdapter(child: Container(height: 330, width: double.infinity, decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE1E8F0))), child: const Column(mainAxisAlignment: MainAxisAlignment.center, children: [CircleAvatar(radius: 32, backgroundColor: Color(0xFFFFF3DE), child: Icon(Icons.notifications_none_rounded, color: Color(0xFFFFA726), size: 32)), SizedBox(height: 14), Text('Şu an takip edilecek bakım yok', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17)), SizedBox(height: 5), Text('Filtreleri değiştirdiğinizde veya bakım tarihi yaklaştığında kayıtlar burada görünür.', style: TextStyle(color: Color(0xFF7B8A9E))) ])))
-                    else
-                      SliverList.builder(itemCount: items.length, itemBuilder: (context, index) {
-                            final item = items[index];
-                            final overdue = item.daysRemaining < 0;
-                            final status = overdue ? '${item.daysRemaining.abs()} gün gecikti' : item.daysRemaining == 0 ? 'Bugün' : '${item.daysRemaining} gün kaldı';
-                            final followUpMarkers = (item.notes ?? '')
-                                .split('\n')
-                                .where((line) => line.trim().startsWith('Bakım Takibi:'))
-                                .map((line) => line.trim().substring('Bakım Takibi:'.length).trim())
-                                .toList(growable: false);
-                            final followUpMarker = followUpMarkers.isEmpty ? null : followUpMarkers.first;
-                            return Material(color: Colors.white, child: Column(children: [
-                              ListTile(
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-                                leading: CircleAvatar(
-                                  backgroundColor: overdue ? const Color(0xFFFFE8E8) : const Color(0xFFFFF3DE),
-                                  child: Icon(overdue ? Icons.warning_amber_rounded : Icons.notifications_active_outlined, color: overdue ? const Color(0xFFE75252) : const Color(0xFFFF9E1B)),
-                                ),
-                                title: Row(children: [
-                                  Flexible(child: Text(item.customerName, style: const TextStyle(fontWeight: FontWeight.w900))),
-                                  if (followUpMarker != null && followUpMarker.isNotEmpty) ...[
-                                    const SizedBox(width: 8),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                      decoration: BoxDecoration(color: const Color(0xFFFFF3DE), borderRadius: BorderRadius.circular(8)),
-                                      child: Text('Takip pasif • $followUpMarker', style: const TextStyle(fontSize: 11, color: Color(0xFFB66A00), fontWeight: FontWeight.w800)),
-                                    ),
-                                  ],
-                                ]),
-                                subtitle: Text('${item.productName} • ${date.format(item.nextMaintenanceDate)} • $status\n${item.phone}${item.address.isNotEmpty ? ' • ${item.address}' : ''}'),
-                                isThreeLine: true,
-                                trailing: Wrap(spacing: 6, children: [
-                                  FilledButton.tonalIcon(
-                                    onPressed: () => _showCustomerDetails(item),
-                                    icon: const Icon(Icons.visibility_outlined), label: const Text('Detaylı Gör'),
-                                  ),
-                                  OutlinedButton.icon(
-                                    onPressed: item.phone.isEmpty ? null : () => _callCustomer(item),
-                                    icon: const Icon(Icons.phone_outlined), label: const Text('Ara'),
-                                  ),
-                                  OutlinedButton.icon(
-                                    onPressed: item.customerId.isEmpty ? null : () { final prefix = widget.role == AppRole.technician ? '/technician' : widget.role == AppRole.secretary ? '/secretary' : '/manager'; context.go('$prefix/customers/${item.customerId}'); },
-                                    icon: const Icon(Icons.badge_outlined), label: const Text('Müşteri'),
-                                  ),
-                                  if (widget.role != AppRole.technician)
-                                    OutlinedButton.icon(
-                                      onPressed: () => _setMaintenanceFollowUp(item),
-                                      icon: const Icon(Icons.edit_note_outlined), label: const Text('Takip Notu'),
-                                    ),
-                                  if (widget.role != AppRole.technician)
-                                    FilledButton.tonalIcon(
-                                      onPressed: () { final prefix = widget.role == AppRole.secretary ? '/secretary' : '/manager'; context.go('$prefix/service-requests/new/${item.customerId}'); },
-                                      icon: const Icon(Icons.add_task_outlined), label: const Text('Servis Aç'),
-                                    ),
-                                  FilledButton.icon(
-                                    onPressed: item.phone.isEmpty ? null : () => _sendWhatsApp(item),
-                                    icon: const Icon(Icons.chat_outlined), label: const Text('WhatsApp'),
-                                  ),
-                                ]),
-                              ),
-                              const Divider(height: 1),
-                            ]));
-                      }),
+                    ])),
+                    SliverToBoxAdapter(child:desk.panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                      Row(children:[desk.heading('Bakım listesi'),const SizedBox(width:8),desk.deskBadge('${items.length} kayıt',desk.blue)]),const SizedBox(height:12),
+                      desk.deskGrid(['Müşteri','Telefon','Bölge / adres','Ürün','Son işlem','Bakım tarihi','Durum / not','İşlemler'],[190,230,190,145,108,110,190,220],items.map((item){
+                        final overdue=item.daysRemaining<0;
+                        final status=overdue?'${item.daysRemaining.abs()} gün gecikti':item.daysRemaining==0?'Bugün':'${item.daysRemaining} gün kaldı';
+                        final markers=(item.notes??'').split('\n').where((l)=>l.trim().startsWith('Bakım Takibi:')).map((l)=>l.trim().substring('Bakım Takibi:'.length).trim()).toList();
+                        return <Widget>[
+                          desk.deskPerson(item.customerName,onTap:()=>_showCustomerDetails(item)),
+                          desk.deskPhone(item.phone,enabled:item.isCustomerActive),
+                          Column(crossAxisAlignment:CrossAxisAlignment.start,children:[desk.deskText([item.city,item.district].where((v)=>v.isNotEmpty).join(' / '),bold:true),desk.deskText(item.address)]),
+                          desk.deskText(item.productName,bold:true),
+                          desk.deskText(date.format(item.performedAt)),
+                          desk.deskText(date.format(item.nextMaintenanceDate),bold:true),
+                          Column(crossAxisAlignment:CrossAxisAlignment.start,children:[desk.deskBadge(status,overdue?Colors.red.shade800:item.daysRemaining==0?Colors.orange.shade900:Colors.teal),if(markers.isNotEmpty)desk.deskText(visibleNote(markers.first))]),
+                          Wrap(spacing:5,runSpacing:5,children:[
+                            desk.deskDetail(()=>_showCustomerDetails(item)),
+                            if(item.customerId.isNotEmpty)OutlinedButton(onPressed:()async{final prefix=widget.role==AppRole.technician?'/technician':widget.role==AppRole.secretary?'/secretary':'/manager';await context.push('$prefix/customers/${item.customerId}');if(mounted)_load();},child:const Text('Müşteri')),
+                            if(widget.role!=AppRole.technician)...[
+                              OutlinedButton(onPressed:()=>_setMaintenanceFollowUp(item),child:const Text('Takip notu')),
+                              desk.button('Servis aç',()async{final prefix=widget.role==AppRole.secretary?'/secretary':'/manager';await context.push('$prefix/service-requests/new/${item.customerId}');if(mounted)_load();}),
+                            ],
+                          ]),
+                        ];
+                      }).toList(),busy:_loading),
+                    ]))),
                     if (_hasMore) SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(14), child: OutlinedButton(
                       onPressed: _loading ? null : () => _load(more: true), child: Text(_loading ? 'Yükleniyor...' : 'Daha fazla bakım kaydı göster')))),
                   ]),
@@ -539,4 +511,5 @@ class _CompactFilterBar extends StatelessWidget {
     );
   }
 }
+
 

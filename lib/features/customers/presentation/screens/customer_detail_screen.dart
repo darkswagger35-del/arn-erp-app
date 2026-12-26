@@ -1,3 +1,4 @@
+import '../../../../core/widgets/management_shell.dart' show WorkspaceNavigation;
 import '../../../../app/note_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -136,11 +137,11 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
       actions: [
         if (customer != null && widget.role == AppRole.technician) ...[
           if (canCreateService) ...[
-            FilledButton.icon(onPressed: () => context.go('${_prefix()}/service-requests/new/${customer.id}'), icon: const Icon(Icons.add), label: const Text('Yeni Servis Talebi')),
+            FilledButton.icon(onPressed: () => context.push('${_prefix()}/service-requests/new/${customer.id}'), icon: const Icon(Icons.add), label: const Text('Yeni Servis Talebi')),
             const SizedBox(width: 10),
           ],
           if (canEditCustomer)
-            OutlinedButton.icon(onPressed: () => context.go('${_prefix()}/customers/${customer.id}/edit'), icon: const Icon(Icons.edit_outlined), label: const Text('Düzenle')),
+            OutlinedButton.icon(onPressed: () => context.push('${_prefix()}/customers/${customer.id}/edit'), icon: const Icon(Icons.edit_outlined), label: const Text('Düzenle')),
         ],
       ],
       child: state.isLoading
@@ -198,7 +199,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     return ListView(
       padding: const EdgeInsets.all(22),
       children: [
-        Row(children: [TextButton.icon(onPressed: () => context.go('${_prefix()}/customers'), icon: const Icon(Icons.arrow_back), label: const Text('Müşteriler')), const Text(' / Müşteri Kartı', style: TextStyle(color: Colors.grey))]),
+        Row(children: [TextButton.icon(onPressed: () => WorkspaceNavigation.back(context,GoRouterState.of(context).uri.toString(),'${_prefix()}/customers'), icon: const Icon(Icons.arrow_back), label: const Text('Müşteriler')), const Text(' / Müşteri Kartı', style: TextStyle(color: Colors.grey))]),
         const SizedBox(height: 8),
         Container(
           padding: const EdgeInsets.all(24),
@@ -380,7 +381,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
         if (canEditCustomer && canEditCompleted) OutlinedButton.icon(
           style: OutlinedButton.styleFrom(backgroundColor: const Color(0xFFE5EFFF), foregroundColor: const Color(0xFF174C96),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
-          onPressed: () => context.go('${_prefix()}/customers/${c.id}/edit'),
+          onPressed: () => context.push('${_prefix()}/customers/${c.id}/edit'),
           icon: const Icon(Icons.add, size: 18), label: const Text('Tamamlanmış işlem ekle / düzenle')),
       ]),
     );
@@ -451,10 +452,10 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                 final ok = await launchUrl(Uri.parse(c.whatsappUrl), mode: LaunchMode.externalApplication);
                 if (!ok && mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('WhatsApp açılamadı.')));
               }, icon: const Icon(Icons.chat_outlined, size: 17), label: const Text('WhatsApp')),
-            OutlinedButton.icon(onPressed: () => context.go('${_prefix()}/customers'), icon: const Icon(Icons.arrow_back, size: 17), label: const Text('Tüm müşteriler')),
-            if (canEditCustomer) OutlinedButton(onPressed: () => context.go('${_prefix()}/customers/${c.id}/edit'), child: const Text('Müşteriyi düzenle')),
+            OutlinedButton.icon(onPressed: () => WorkspaceNavigation.back(context,GoRouterState.of(context).uri.toString(),'${_prefix()}/customers'), icon: const Icon(Icons.arrow_back, size: 17), label: const Text('Geri dön')),
+            if (canEditCustomer) OutlinedButton(onPressed: () => context.push('${_prefix()}/customers/${c.id}/edit'), child: const Text('Müşteriyi düzenle')),
             if (canCreateService) FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: const Color(0xFF13996C)),
-              onPressed: () => context.go('${_prefix()}/service-requests/new/${c.id}'), icon: const Icon(Icons.add), label: const Text('Yeni iş al')),
+              onPressed: () => context.push('${_prefix()}/service-requests/new/${c.id}'), icon: const Icon(Icons.add), label: const Text('Yeni iş al')),
           ]);
           return size.maxWidth >= 1100 ? Row(children: [Expanded(flex: 3,child:person), Expanded(flex: 7,child:actions)])
             : Column(crossAxisAlignment: CrossAxisAlignment.start, children:[person,const SizedBox(height:12),actions]);
@@ -1163,4 +1164,5 @@ class _CardTableRow {
   final double quantity;
   final VoidCallback? edit;
 }
+
 

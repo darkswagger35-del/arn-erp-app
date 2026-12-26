@@ -1,3 +1,5 @@
+import '../../../app/note_text.dart';
+
 /// Existing import metadata is kept intact; only the customer-facing view is normalized.
 bool isLegacyImport(String? notes) =>
     RegExp(r'^\s*MEHMET geçmiş\s+#\d+', caseSensitive: false).hasMatch(notes ?? '');
@@ -45,9 +47,6 @@ double? legacyImportedAmount(String? notes) {
 }
 
 String? customerFacingNote(String? notes) {
-  if (!isLegacyImport(notes)) return notes;
-  final text = notes!.split('\n').where((line) =>
-      !RegExp(r'^\s*(MEHMET geçmiş\s+#\d+|İşlem:|Adet:|Fiyat:|Ödeme durumu:|Tekniker:|Sekreter:|Kaynak:|Orijinal ürün:)', caseSensitive: false)
-          .hasMatch(line)).join('\n').trim();
-  return text.isEmpty ? null : text;
+  final text=visibleNote(notes);
+  return text.isEmpty?null:text;
 }
