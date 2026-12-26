@@ -1,4 +1,5 @@
 import '../../../app/note_text.dart';
+import '../../../app/simple_desk.dart' as desk;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -27,6 +28,10 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
   final _searchController = TextEditingController();
   String? _interestFilter;
   String? _outcomeFilter;
+  String _region = '';
+  int _cardPage=0, _leadPage=0;
+  String _query='';
+  List<String> _regions=[];
 
   @override
   void initState() {
@@ -44,43 +49,85 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
   @override
   void didUpdateWidget(covariant SecretaryFollowUpScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.mode != widget.mode) { _future = _load(); _cardFuture = _loadCards(); }
+    if (oldWidget.mode != widget.mode) { _cardPage=0;_leadPage=0;_region='';_interestFilter=null;_outcomeFilter=null;_future = _load(); _cardFuture = _loadCards(); }
   }
   Future<List<Map<String,dynamic>>> _loadCards() async {
     final client = ref.read(secretaryCrmRepositoryProvider).client;
-    if (widget.mode == 'blacklist') {
-      final rows = await client.from('motus_customer_blacklist').select('customer_id,reason,created_at,customers(full_name,phone)').order('created_at',ascending:false).limit(300).timeout(const Duration(seconds:10));
-      return rows.map<Map<String,dynamic>>((r)=>{...r,...(r['customers'] as Map? ?? {})}).toList();
-    }
     if (widget.mode == 'closed' || widget.mode == 'won') return [];
+    final mode=widget.mode;
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now().toUtc().add(const Duration(hours:3)));
-    dynamic q = client.from(widget.mode=='unanswered'?'motus_missed_calls':'motus_card_callbacks').select('customer_id,full_name,phone,body,author_name,outcome,follow_up_date');
-    switch(widget.mode) {
-      case 'today': case 'now': q=q.eq('follow_up_date',today); break;
-      case 'future': q=q.gt('follow_up_date',today); break;
-      case 'overdue': q=q.lt('follow_up_date',today); break;
-      case 'unanswered': q=q.eq('outcome','unanswered'); break;
+    final rows=<Map<String,dynamic>>[];
+    while(true){
+      dynamic q;
+      if(mode=='blacklist'){
+        q=client.from('motus_customer_blacklist').select('customer_id,reason,created_at,customers(full_name,phone,district,city,notes)');
+        q=q.order('created_at',ascending:false).order('customer_id');
+      }else{
+        q=client.from(mode=='unanswered'?'motus_missed_calls':'motus_card_callbacks').select('customer_id,full_name,phone,body,author_name,outcome,follow_up_date');
+        switch(mode){
+          case 'today': case 'now': q=q.eq('follow_up_date',today); break;
+          case 'future': q=q.gt('follow_up_date',today); break;
+          case 'overdue': q=q.lt('follow_up_date',today); break;
+          case 'unanswered': q=q.eq('outcome','unanswered'); break;
+        }
+        q=q.order('follow_up_date',ascending:true).order('customer_id');
+      }
+      final part=List<Map<String,dynamic>>.from(await q.range(rows.length,rows.length+249).timeout(const Duration(seconds:10)));
+      rows.addAll(part);
+      if(part.length<250)break;
     }
-    final rows = await q.order('follow_up_date',ascending:true).limit(300).timeout(const Duration(seconds:10));
-    return List<Map<String,dynamic>>.from(rows);
+    if(mode=='blacklist')return rows.map((r)=><String,dynamic>{...r,...(r['customers'] as Map<String,dynamic>? ?? {})}).toList();
+    // Single batched customer lookup per chunk, never a request for each row.
+    final ids=rows.map((r)=>r['customer_id'].toString()).toSet().toList();
+    final customers=<String,Map<String,dynamic>>{};
+    for(var i=0;i<ids.length;i+=150){
+      final part=await client.from('customers').select('id,city,district').inFilter('id',ids.skip(i).take(150).toList()).timeout(const Duration(seconds:10));
+      for(final r in part){customers[r['id'].toString()]=r;}
+    }
+    return rows.map((r)=><String,dynamic>{...r,...(customers[r['customer_id'].toString()]??{})}).toList();
+  }
+  Future<void> _openCustomer(dynamic id) async {
+    final role=ref.read(authControllerProvider).profile?.role;
+    final prefix=role==AppRole.secretary?'secretary':'manager';
+    await context.push('/$prefix/customers/$id');
+    if(mounted)_refresh();
+  }
+  String _cardStatus(String? outcome)=>switch(outcome){
+    'unanswered'=>'Telefonu açmadı','later'||'call_later'=>'İleri tarihli','busy'=>'Meşgul','contacted'=>'Görüşüldü','reached'=>'Görüşüldü',
+    'maintenance_done'=>'Bakım yaptırmış','wrong_number'=>'Numara hatalı','do_not_call'=>'Aranmayacak',_=>outcome==null?'Takipte':_outcomeLabel(outcome)
+  };
+  Widget _pageTitle(String title,int count,int page,ValueChanged<int> change){
+    final max=count==0?0:(count-1)~/50;
+    return Row(children:[desk.heading(title),const SizedBox(width:8),desk.deskBadge('$count kayıt',desk.blue),const Spacer(),
+      IconButton(onPressed:page>0?()=>change(page-1):null,icon:const Icon(Icons.chevron_left)),Text('${page+1} / ${max+1}'),
+      IconButton(onPressed:page<max?()=>change(page+1):null,icon:const Icon(Icons.chevron_right))]);
   }
   Widget _cardCallbacks() => FutureBuilder<List<Map<String,dynamic>>>(
     future: _cardFuture, builder:(context,snap) {
-      if(snap.hasError) return ListTile(title:const Text('Müşteri takip kayıtları yüklenemedi.'),trailing:TextButton(onPressed:_refresh,child:const Text('Tekrar dene')));
-      if(!snap.hasData) return const LinearProgressIndicator();
-      final query = _searchController.text.trim().toLowerCase();
-      final rows = snap.data!.where((r)=>[r['full_name'],r['phone'],r['body'],r['reason']].join(' ').toLowerCase().contains(query)).toList();
-      if(rows.isEmpty && widget.mode!='blacklist') return const ListTile(title:Text('Bu grupta müşteri kartından gelen takip yok.'));
-      return Card(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Padding(padding:const EdgeInsets.all(16),child:Text(widget.mode=='blacklist'?'Kara listedeki müşteriler · ${rows.length}':'Müşteri geri aramaları · ${rows.length}',style:const TextStyle(fontWeight:FontWeight.bold,fontSize:17))),
-        if(rows.isEmpty) const Padding(padding:EdgeInsets.all(16),child:Text('Kayıt bulunmuyor.')),
-        ...rows.map((r)=>ListTile(
-          leading:Icon(widget.mode=='blacklist'?Icons.block:Icons.phone_callback_outlined),
-          title:Text(r['full_name']?.toString()??'Müşteri'),
-          subtitle:Text([compactPhone(r['phone']),if(r['follow_up_date']!=null)DateFormat('dd.MM.yyyy').format(DateTime.parse(r['follow_up_date'])),firstName(r['author_name']),visibleNote(r['reason']??r['body'])].where((v)=>v!=null&&v.toString().isNotEmpty).join(' · ')),
-          trailing:const Icon(Icons.chevron_right),
-          onTap:() async { final role=ref.read(authControllerProvider).profile?.role; final prefix=role==AppRole.secretary?'secretary':'manager'; await context.push('/$prefix/customers/${r['customer_id']}'); if(mounted) _refresh(); },
-        )),
+      if(snap.hasError) return desk.panel(ListTile(title:const Text('Müşteri takip kayıtları yüklenemedi.'),trailing:TextButton(onPressed:_refresh,child:const Text('Tekrar dene'))));
+      if(!snap.hasData) return desk.panel(const LinearProgressIndicator());
+      final black=widget.mode=='blacklist';
+      final rows = snap.data!.where((r)=>desk.deskSearch(_query,[r['full_name'],r['phone'],visibleNote(r['body']),visibleNote(r['notes']),r['reason'],r['author_name'],r['district']])&&(_region.isEmpty||_region==r['district'])&&(_outcomeFilter==null||black||(r['outcome']==_outcomeFilter||(_outcomeFilter=='call_later'&&r['outcome']=='later')))).toList();
+      final current=_cardPage.clamp(0,rows.isEmpty?0:(rows.length-1)~/50).toInt();
+      return desk.panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        _pageTitle(black?'Kara listedeki müşteriler':'Müşteri geri aramaları',rows.length,current,(v)=>setState(()=>_cardPage=v)),
+        desk.deskGrid(['Müşteri','Telefon','Bölge',black?'Kara liste tarihi':'Arama tarihi','Not / arayan','Durum',''],[192,236,144,128,275,185,92],
+          rows.skip(current*50).take(50).map((r){
+           final note=visibleNote(black?r['notes']:r['body']);
+           final author=firstName(r['author_name']);
+           final date=black?r['created_at']:r['follow_up_date'];
+           final status=black?(r['reason']?.toString()??'Kara liste'):_cardStatus(r['outcome']?.toString());
+           final group=black?'Kara liste':widget.mode=='future'?'İleri tarihli':widget.mode=='today'?'Bugün aranacak':widget.mode=='overdue'?'Geciken':'Takipte';
+           return <Widget>[
+             desk.deskPerson(r['full_name']?.toString()??'Müşteri',category:group,onTap:()=>_openCustomer(r['customer_id'])),
+             desk.deskPhone(r['phone'],enabled:!black,whatsapp:!black),
+             desk.deskText([r['city'],r['district']].where((v)=>v!=null&&v.toString().isNotEmpty).join(' / ')),
+             desk.deskText(date==null?'—':desk.stamp(date),bold:true),
+             Tooltip(message:note,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[if(author.isNotEmpty)desk.deskText(author,bold:true),desk.deskText(note)])),
+             Align(alignment:Alignment.centerLeft,child:desk.deskBadge(status,black?Colors.red.shade800:widget.mode=='overdue'?Colors.orange.shade900:desk.blue)),
+             desk.deskDetail(()=>_openCustomer(r['customer_id']))
+           ];
+          }).toList()),
       ]));
     });
 
@@ -105,9 +152,9 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
   @override
   Widget build(BuildContext context) {
     return ManagementShell(
-      role: AppRole.secretary,
+      role: ref.watch(authControllerProvider).role ?? AppRole.secretary,
       title: _title,
-      subtitle: 'Reklam başvurularını, geri aramaları ve sonuçlarını tek ekrandan yönetin.',
+      
       actions: [
         if(widget.mode != 'blacklist') FilledButton.icon(
           onPressed: _newLead,
@@ -117,63 +164,34 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
         const SizedBox(width: 8),
         IconButton.filledTonal(onPressed: _refresh, icon: const Icon(Icons.refresh_rounded)),
       ],
-      child: FutureBuilder<List<SecretaryLead>>(
-        future: _future,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            return Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.cloud_off_rounded, size: 38, color: Color(0xFF66778A)),
-                  const SizedBox(height: 10),
-                  const Text('Takip listesi zamanında yüklenemedi.', textAlign: TextAlign.center),
-                  const SizedBox(height: 10),
-                  FilledButton.icon(
-                    onPressed: _refresh,
-                    icon: const Icon(Icons.refresh_rounded),
-                    label: const Text('Tekrar Dene'),
-                  ),
-                ],
-              ),
-            );
-          }
-          final rows = _applyLocalFilters(_defensiveFilter(snapshot.data ?? const <SecretaryLead>[]));
-          return ListView(
-            padding: const EdgeInsets.all(22),
-            children: [
-              _bucketRow(context),
-              const SizedBox(height: 12),
-              _filterPanel(),
-              const SizedBox(height: 16),
-              _cardCallbacks(),
-              if(widget.mode != 'blacklist' && rows.isNotEmpty) Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: const Color(0xFFE1E8F0)),
-                ),
-                child: rows.isEmpty
-                    ? const Padding(
-                        padding: EdgeInsets.all(70),
-                        child: Center(child: Text('Bu grupta kayıt bulunmuyor.')),
-                      )
-                    : Column(
-                        children: rows.map((lead) => _leadTile(lead)).toList(growable: false),
-                      ),
-              ),
-            ],
-          );
-        },
+      child: ListView(
+        padding:const EdgeInsets.all(18),
+        children:[
+          desk.panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            desk.heading('Takip grupları'),const SizedBox(height:12),_bucketRow(context),
+          ])),
+          FutureBuilder<List<Map<String,dynamic>>>(future:_cardFuture,builder:(context,snapshot){
+            _regions=(snapshot.data??[]).map((r)=>r['district']?.toString()??'').where((v)=>v.isNotEmpty).toSet().toList()..sort();
+            return _filterPanel();
+          }),
+          _cardCallbacks(),
+          if(widget.mode!='blacklist')FutureBuilder<List<SecretaryLead>>(future:_future,builder:(context,snapshot){
+            if(snapshot.hasError)return desk.panel(ListTile(title:const Text('Reklam başvuruları yüklenemedi.'),trailing:TextButton(onPressed:_refresh,child:const Text('Tekrar dene'))));
+            if(!snapshot.hasData)return desk.panel(const LinearProgressIndicator());
+            final rows=_applyLocalFilters(_defensiveFilter(snapshot.data??[]));
+            final current=_leadPage.clamp(0,rows.isEmpty?0:(rows.length-1)~/50).toInt();
+            return desk.panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              _pageTitle('Reklam başvuruları',rows.length,current,(v)=>setState(()=>_leadPage=v)),
+              desk.deskGrid(['Başvuru','Telefon','Görüşme','Arama tarihi','Not','Durum','İşlemler'],[190,240,145,145,240,145,225],rows.skip(current*50).take(50).map(_leadCells).toList())
+            ]));
+          }),
+        ],
       ),
     );
   }
 
   List<SecretaryLead> _applyLocalFilters(List<SecretaryLead> input) {
-    final q = _searchController.text.trim().toLowerCase();
+    final q = _query;
     return input.where((lead) {
       final haystack = [
         lead.fullName,
@@ -185,79 +203,26 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
         lead.referenceName ?? '',
         lead.quotedPrice?.toString() ?? '',
       ].join(' ').toLowerCase();
-      final searchOk = q.isEmpty || haystack.contains(q);
+      final searchOk = desk.deskSearch(q,[haystack,lead.phone]);
       final interestOk = _interestFilter == null || lead.interestType == _interestFilter;
       final outcomeOk = _outcomeFilter == null || lead.outcomeCode == _outcomeFilter;
       return searchOk && interestOk && outcomeOk;
     }).toList(growable: false);
   }
 
-  Widget _filterPanel() {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE1E8F0)),
-      ),
-      child: Row(children: [
-        Expanded(
-          flex: 3,
-          child: TextField(
-            controller: _searchController,
-            onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search_rounded),
-              hintText: 'İsim, telefon, not, referans veya fiyat ara',
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: DropdownButtonFormField<String?>(
-            value: _interestFilter,
-            decoration: const InputDecoration(labelText: 'Görüşme'),
-            items: const [
-              DropdownMenuItem<String?>(value: null, child: Text('Tümü')),
-              DropdownMenuItem(value: 'device_demo', child: Text('Cihaz demosu')),
-              DropdownMenuItem(value: 'filter', child: Text('Filtre')),
-              DropdownMenuItem(value: 'fault', child: Text('Arıza')),
-              DropdownMenuItem(value: 'maintenance', child: Text('Bakım')),
-              DropdownMenuItem(value: 'reference', child: Text('Referans')),
-              DropdownMenuItem(value: 'other', child: Text('Diğer')),
-            ],
-            onChanged: (v) => setState(() => _interestFilter = v),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: DropdownButtonFormField<String?>(
-            value: _outcomeFilter,
-            decoration: const InputDecoration(labelText: 'Sonuç'),
-            items: const [
-              DropdownMenuItem<String?>(value: null, child: Text('Tümü')),
-              DropdownMenuItem(value: 'unanswered', child: Text('Cevapsız')),
-              DropdownMenuItem(value: 'busy', child: Text('Meşgul')),
-              DropdownMenuItem(value: 'call_later', child: Text('Daha sonra ara')),
-              DropdownMenuItem(value: 'thinking', child: Text('Düşünüyor')),
-              DropdownMenuItem(value: 'price_given', child: Text('Fiyat verildi')),
-              DropdownMenuItem(value: 'not_interested', child: Text('İstemiyor')),
-            ],
-            onChanged: (v) => setState(() => _outcomeFilter = v),
-          ),
-        ),
-        const SizedBox(width: 8),
-        IconButton.outlined(
-          tooltip: 'Filtreleri temizle',
-          onPressed: () {
-            _searchController.clear();
-            setState(() { _interestFilter = null; _outcomeFilter = null; });
-          },
-          icon: const Icon(Icons.filter_alt_off_rounded),
-        ),
-      ]),
-    );
-  }
+  Widget _filterPanel() => desk.panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+    desk.heading('Müşteri arama ve filtreleme'),const SizedBox(height:12),
+    desk.line([
+      desk.field('Müşteri adı / telefon / not',TextField(controller:_searchController,decoration:desk.dec,onSubmitted:(_)=>_applyFilters()),300),
+      desk.pick('Bölge (müşteri)',_regions.contains(_region)?_region:'',_regions,(v)=>setState((){_region=v;_cardPage=0;}),width:170),
+      if(widget.mode!='blacklist')...[
+        desk.pick('Görüşme (reklam)',_interestFilter??'',['device_demo','filter','fault','maintenance','reference','other'],(v)=>setState((){_interestFilter=v.isEmpty?null:v;_leadPage=0;}),names:{for(final v in ['device_demo','filter','fault','maintenance','reference','other'])v:_interestLabel(v)},width:190),
+        desk.pick('Sonuç',_outcomeFilter??'',['unanswered','busy','call_later','thinking','price_given','not_interested'],(v)=>setState((){_outcomeFilter=v.isEmpty?null:v;_cardPage=_leadPage=0;}),names:{for(final v in ['unanswered','busy','call_later','thinking','price_given','not_interested'])v:_outcomeLabel(v)},width:175),
+      ],
+      desk.button('Filtrele',_applyFilters),TextButton(onPressed:(){_searchController.clear();setState((){_query='';_region='';_interestFilter=null;_outcomeFilter=null;_cardPage=_leadPage=0;});},child:const Text('Sıfırla')),
+    ])
+  ]));
+  void _applyFilters()=>setState((){_query=_searchController.text;_cardPage=_leadPage=0;});
 
   List<SecretaryLead> _defensiveFilter(List<SecretaryLead> input) {
     const closedCodes = {'not_interested', 'other_service', 'wrong_number', 'out_of_area'};
@@ -307,64 +272,22 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
     );
   }
 
-  Widget _leadTile(SecretaryLead lead) {
-    final follow = lead.followUpAt?.toLocal();
-    final date = follow == null ? 'Takip tarihi yok' : DateFormat('dd.MM.yyyy HH:mm', 'tr_TR').format(follow);
-    return Column(
-      children: [
-        ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
-          leading: CircleAvatar(
-            backgroundColor: _statusColor(lead).withOpacity(.12),
-            child: Icon(_statusIcon(lead), color: _statusColor(lead)),
-          ),
-          title: Text(lead.fullName, style: const TextStyle(fontWeight: FontWeight.w900)),
-          subtitle: Text(_leadSubtitle(lead, date)),
-          isThreeLine: true,
-          trailing: Wrap(
-            spacing: 6,
-            children: [
-              IconButton(tooltip: 'Ara', onPressed: () => _call(lead.phone), icon: const Icon(Icons.phone_outlined)),
-              if (lead.status != 'won')
-                FilledButton.tonalIcon(
-                  onPressed: () => _setOutcome(lead),
-                  icon: const Icon(Icons.edit_note_rounded),
-                  label: Text(lead.status == 'closed' ? 'Düzenle / Takibe Al' : 'Sonuç'),
-                ),
-              if (lead.status != 'won')
-                FilledButton.icon(
-                  onPressed: () => _convertToJob(lead),
-                  icon: Icon(
-                    lead.customerId?.isNotEmpty == true
-                        ? Icons.restart_alt_rounded
-                        : Icons.handshake_outlined,
-                  ),
-                  label: Text(
-                    lead.customerId?.isNotEmpty == true ? 'Servis Aç' : 'İş Aldım',
-                  ),
-                ),
-              if (lead.customerId?.isNotEmpty == true)
-                IconButton(
-                  tooltip: 'Müşteri Kartı',
-                  onPressed: () => context.go('/secretary/customers/${lead.customerId}'),
-                  icon: const Icon(Icons.badge_outlined),
-                ),
-            ],
-          ),
-        ),
-        const Divider(height: 1),
-      ],
-    );
-  }
-
-  String _leadSubtitle(SecretaryLead lead, String date) {
-    final parts = <String>[compactPhone(lead.phone), _outcomeLabel(lead.outcomeCode)];
-    if (lead.interestType?.trim().isNotEmpty == true) parts.add(_interestLabel(lead.interestType));
-    if ((lead.quotedPrice ?? 0) > 0) parts.add('Fiyat: ₺${NumberFormat('#,##0.##', 'tr_TR').format(lead.quotedPrice)}');
-    if (lead.referenceName?.trim().isNotEmpty == true) parts.add('Referans: ${lead.referenceName}');
-    final line2 = <String>[date];
-    if (visibleNote(lead.note).isNotEmpty) line2.add(visibleNote(lead.note));
-    return '${parts.join(' • ')}\n${line2.join(' • ')}';
+  List<Widget> _leadCells(SecretaryLead lead) {
+    final follow=lead.followUpAt?.toLocal();
+    final note=visibleNote(lead.note);
+    return [
+      desk.deskPerson(lead.fullName,category:'Reklam',onTap:lead.customerId?.isNotEmpty==true?()=>_openCustomer(lead.customerId):null),
+      desk.deskPhone(lead.phone,enabled:lead.status!='closed'),
+      Column(crossAxisAlignment:CrossAxisAlignment.start,children:[desk.deskText(_interestLabel(lead.interestType),bold:true),if((lead.quotedPrice??0)>0)desk.deskText('₺${NumberFormat.decimalPattern('tr_TR').format(lead.quotedPrice)}')]),
+      desk.deskText(follow==null?'—':DateFormat('dd.MM.yyyy HH:mm').format(follow),bold:true),
+      Tooltip(message:note,child:desk.deskText(note)),
+      Align(alignment:Alignment.centerLeft,child:desk.deskBadge(_outcomeLabel(lead.outcomeCode),_statusColor(lead))),
+      Wrap(spacing:5,runSpacing:5,children:[
+        if(lead.status!='won')OutlinedButton(onPressed:()=>_setOutcome(lead),child:Text(lead.status=='closed'?'Takibe al':'Sonuç')),
+        if(lead.status!='won')desk.button(lead.customerId?.isNotEmpty==true?'Servis aç':'İş aldım',()=>_convertToJob(lead)),
+        if(lead.customerId?.isNotEmpty==true)desk.deskDetail(()=>_openCustomer(lead.customerId)),
+      ]),
+    ];
   }
 
   String _interestLabel(String? value) => switch (value) {
@@ -416,7 +339,7 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
 
   Future<void> _setOutcome(SecretaryLead lead) async {
     var code = lead.outcomeCode ?? 'unanswered';
-    final note = TextEditingController(text: lead.note ?? '');
+    final note = TextEditingController(text: visibleNote(lead.note));
     final price = TextEditingController(text: lead.quotedPrice == null ? '' : lead.quotedPrice!.toStringAsFixed(0));
     final reference = TextEditingController(text: lead.referenceName ?? '');
     String? interestType = lead.interestType;
@@ -522,7 +445,7 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
         } catch (_) {}
         await crm.markWon(leadId: lead.id, customerId: existingCustomerId);
         if (mounted) {
-          context.go('/secretary/service-requests/new/$existingCustomerId');
+          context.push('/secretary/service-requests/new/$existingCustomerId');
         }
       } catch (e) {
         if (mounted) {
@@ -537,7 +460,7 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
     final city = TextEditingController();
     final district = TextEditingController();
     final address = TextEditingController();
-    final note = TextEditingController(text: lead.note ?? '');
+    final note = TextEditingController(text: visibleNote(lead.note));
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -604,7 +527,7 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
       }
       if (customerId == null || customerId.isEmpty) throw StateError('Müşteri kaydı oluşmadı.');
       await crm.markWon(leadId: lead.id, customerId: customerId);
-      if (mounted) context.go('/secretary/service-requests/new/$customerId');
+      if (mounted) context.push('/secretary/service-requests/new/$customerId');
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('İş aktif müşteriye çevrilemedi: $e')));
     }
@@ -643,4 +566,5 @@ class _SecretaryFollowUpScreenState extends ConsumerState<SecretaryFollowUpScree
         _ => 'Yeni başvuru',
       };
 }
+
 

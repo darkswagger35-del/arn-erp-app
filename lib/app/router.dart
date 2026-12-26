@@ -1,3 +1,4 @@
+import '../core/widgets/management_shell.dart' show WorkspaceNavigation;
 import 'simple_desk.dart' show SimpleDesk;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -304,6 +305,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
     ),
     redirect: (context, state) {
+      if(authState.status==AuthStatus.unauthenticated)WorkspaceNavigation.reset();
       if (authState.status == AuthStatus.loading) {
         return null;
       }
@@ -595,3 +597,4 @@ class _PlatformAdminGate extends ConsumerWidget {
     );
   }
 }
+
