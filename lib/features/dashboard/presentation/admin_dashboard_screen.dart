@@ -79,7 +79,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
       _safeOverdueServices(),
       _safeCancelledServices(start, end),
       _safeCouldNotCompleteServices(start, end),
-    ]);
+    ]).timeout(const Duration(seconds: 20));
 
     return _DashboardBundle(
       workspace: results[0] as Map<String, dynamic>,
@@ -492,203 +492,172 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
     final panelSettings = ref.watch(companyAppSettingsProvider).asData?.value ??
         const CompanyAppSettings(companyId: '');
     bool showPanel(String key) => panelSettings.panelVisible('admin', key);
+    final today = DateTime.now();
+    final end = _rangeEnd.subtract(const Duration(days: 1));
+    final dates = DateFormat('dd.MM.yyyy');
+    final periodLabel = _period == _DashboardPeriod.day
+        ? dates.format(_rangeStart)
+        : '${dates.format(_rangeStart)} – ${dates.format(end)}';
+    final isToday = _period == _DashboardPeriod.day && _isToday(_selectedDate);
 
     return ManagementShell(
       role: AppRole.admin,
       title: 'Ana Panel',
-      subtitle: 'Canlı operasyon ve finans özeti',
       actions: [
         FilledButton.tonalIcon(
-          onPressed: () => context.go('/manager/technician-locations'),
-          icon: const Icon(Icons.person_pin_circle_outlined, size: 18),
-          label: const Text('Tekniker Konumları'),
-        ),
-        IconButton.filledTonal(
-          tooltip: 'Önceki dönem',
-          onPressed: () => _movePeriod(-1),
-          icon: const Icon(Icons.chevron_left_rounded),
-        ),
-        OutlinedButton.icon(
-          onPressed: _pickDate,
-          icon: const Icon(Icons.calendar_today_rounded, size: 17),
-          label: Text(DateFormat('dd.MM.yyyy').format(_selectedDate)),
-        ),
-        IconButton.filledTonal(
-          tooltip: 'Sonraki dönem',
-          onPressed: () => _movePeriod(1),
-          icon: const Icon(Icons.chevron_right_rounded),
-        ),
-        _PeriodButton(
-          label: 'Bugün',
-          selected: _period == _DashboardPeriod.day && _isToday(_selectedDate),
-          onTap: () => _setDate(DateTime.now(), period: _DashboardPeriod.day),
-        ),
-        _PeriodButton(
-          label: 'Dün',
-          selected: _period == _DashboardPeriod.day &&
-              _isSameDay(
-                _selectedDate,
-                DateTime.now().subtract(const Duration(days: 1)),
-              ),
-          onTap: () => _setDate(
-            DateTime.now().subtract(const Duration(days: 1)),
-            period: _DashboardPeriod.day,
-          ),
-        ),
-        _PeriodButton(
-          label: 'Bu Hafta',
-          selected: _period == _DashboardPeriod.week,
-          onTap: () => _setDate(DateTime.now(), period: _DashboardPeriod.week),
-        ),
-        _PeriodButton(
-          label: 'Bu Ay',
-          selected: _period == _DashboardPeriod.month,
-          onTap: () => _setDate(DateTime.now(), period: _DashboardPeriod.month),
-        ),
-        IconButton(
-          tooltip: 'Tarih seç',
-          onPressed: _pickDate,
-          icon: const Icon(Icons.calendar_month_outlined),
+          style: _dashLinkStyle,
+          onPressed: _refresh,
+          icon: const Icon(Icons.refresh_rounded, size: 20),
+          label: const Text('Yenile'),
         ),
       ],
       child: FutureBuilder<_DashboardBundle>(
         future: _future,
         builder: (context, snapshot) {
+          final loading = snapshot.connectionState == ConnectionState.waiting;
           final bundle = snapshot.data ?? _DashboardBundle.empty(
             rangeStart: _rangeStart,
             rangeEnd: _rangeEnd,
           );
+          final panels = <Widget>[
+            _WhitePanel(
+              title: 'Tarih ve dönem',
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    IconButton.filledTonal(
+                      tooltip: 'Önceki dönem',
+                      onPressed: () => _movePeriod(-1),
+                      icon: const Icon(Icons.chevron_left_rounded),
+                    ),
+                    FilledButton.tonalIcon(
+                      style: _dashLinkStyle,
+                      onPressed: _pickDate,
+                      icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                      label: Text(periodLabel),
+                    ),
+                    IconButton.filledTonal(
+                      tooltip: 'Sonraki dönem',
+                      onPressed: () => _movePeriod(1),
+                      icon: const Icon(Icons.chevron_right_rounded),
+                    ),
+                    _PeriodButton(label: 'Bugün', selected: isToday,
+                      onTap: () => _setDate(today, period: _DashboardPeriod.day)),
+                    _PeriodButton(label: 'Dün',
+                      selected: _period == _DashboardPeriod.day &&
+                        _isSameDay(_selectedDate, today.subtract(const Duration(days: 1))),
+                      onTap: () => _setDate(today.subtract(const Duration(days: 1)), period: _DashboardPeriod.day)),
+                    _PeriodButton(label: 'Bu Hafta',
+                      selected: _period == _DashboardPeriod.week &&
+                        !_rangeStart.isAfter(today) && _rangeEnd.isAfter(today),
+                      onTap: () => _setDate(today, period: _DashboardPeriod.week)),
+                    _PeriodButton(label: 'Bu Ay',
+                      selected: _period == _DashboardPeriod.month &&
+                        !_rangeStart.isAfter(today) && _rangeEnd.isAfter(today),
+                      onTap: () => _setDate(today, period: _DashboardPeriod.month)),
+                  ],
+                ),
+              ),
+            ),
+            if (loading) const LinearProgressIndicator(minHeight: 3),
+            if (snapshot.hasError)
+              _WhitePanel(
+                title: 'Panel verileri yüklenemedi',
+                action: FilledButton.tonalIcon(
+                  style: _dashLinkStyle,
+                  onPressed: _refresh,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Tekrar dene'),
+                ),
+                child: const _EmptyPanelText('Bağlantıyı kontrol edip tekrar deneyin.'),
+              ),
+            if (showPanel('summary') && !snapshot.hasError)
+              _SummaryCards(bundle: bundle, loading: loading, isToday: isToday),
+            if (showPanel('quick_access')) const _QuickAccessPanel(),
+            if (showPanel('summary') && !loading && !snapshot.hasError)
+              _WhitePanel(
+                title: 'İş durumları',
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final cards = [
+                        _SummaryData(title: 'Geciken', value: '${bundle.overdueCount}',
+                          subtitle: '', link: 'Gecikenleri gör',
+                          icon: Icons.warning_amber_rounded, color: const Color(0xFFB94051),
+                          onTap: () => context.push('/manager/service-planning?filter=overdue')),
+                        _SummaryData(title: 'Yapılmadı', value: '${bundle.couldNotCompleteServices.length}',
+                          subtitle: '', link: 'Alınan işler',
+                          icon: Icons.cancel_outlined, color: const Color(0xFFBD670B),
+                          onTap: () => context.push('/manager/service-requests')),
+                        _SummaryData(title: 'İptal', value: '${bundle.cancelledServices.length}',
+                          subtitle: '', link: 'Alınan işler',
+                          icon: Icons.event_busy_outlined, color: const Color(0xFF7051C9),
+                          onTap: () => context.push('/manager/service-requests')),
+                      ];
+                      return GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: cards.length,
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: constraints.maxWidth >= 780 ? 3 : 1,
+                          crossAxisSpacing: 14, mainAxisSpacing: 12, mainAxisExtent: 119,
+                        ),
+                        itemBuilder: (context, i) => _SummaryCard(data: cards[i]),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            if (!loading && !snapshot.hasError) ...[
+              if (showPanel('summary') && bundle.overdueServices.isNotEmpty)
+                _OverdueJobsPanel(rows: bundle.overdueServices),
+              if (showPanel('summary') && bundle.couldNotCompleteServices.isNotEmpty)
+                _CouldNotCompleteJobsPanel(rows: bundle.couldNotCompleteServices),
+              if (showPanel('summary') && bundle.cancelledServices.isNotEmpty)
+                _CancelledJobsPanel(rows: bundle.cancelledServices),
+              if (showPanel('today_schedule'))
+                _DailyProgramPanel(rows: bundle.technicianPerformance),
+              if (showPanel('technician_performance'))
+                _StaffPerformancePanel(
+                  title: isToday ? 'Bugünkü tekniker performansı' : 'Dönemin tekniker performansı',
+                  staff: bundle.technicianPerformance,
+                  staffLabel: 'Tekniker',
+                  countLabel: 'Toplam iş',
+                  showOutcomeColumns: true,
+                  onOpenAll: () => context.push('/manager/reports'),
+                  onOpenRow: (_) => context.push('/manager/service-planning'),
+                ),
+              if (showPanel('secretary_performance'))
+                _StaffPerformancePanel(
+                  title: isToday ? 'Bugünkü sekreter performansı' : 'Dönemin sekreter performansı',
+                  staff: bundle.secretaryPerformance,
+                  staffLabel: 'Sekreter',
+                  countLabel: 'Alınan iş',
+                  onOpenAll: () => context.push('/manager/reports'),
+                  onOpenRow: (_) => context.push('/manager/reports'),
+                ),
+              if (showPanel('recent_payments'))
+                _PaymentsPanel(rows: bundle.payments),
+            ],
+          ];
           return RefreshIndicator(
-            onRefresh: () async => _refresh(),
+            onRefresh: () async {
+              _refresh();
+              try { await _future; } catch (_) {}
+            },
             child: ListView(
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(18, 16, 18, 26),
+              padding: const EdgeInsets.fromLTRB(22, 18, 22, 30),
               children: [
-                if (showPanel('summary'))
-                  _SummaryCards(
-                    bundle: bundle,
-                    loading: snapshot.connectionState == ConnectionState.waiting,
-                  ),
-                if (showPanel('summary')) const SizedBox(height: 14),
-                if (showPanel('summary'))
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final overdue = _OverdueJobsPanel(rows: bundle.overdueServices);
-                      final cancelled = _CancelledJobsPanel(rows: bundle.cancelledServices);
-                      final couldNotComplete = _CouldNotCompleteJobsPanel(
-                        rows: bundle.couldNotCompleteServices,
-                      );
-                      if (constraints.maxWidth < 980) {
-                        return Column(
-                          children: [
-                            overdue,
-                            const SizedBox(height: 14),
-                            couldNotComplete,
-                            const SizedBox(height: 14),
-                            cancelled,
-                          ],
-                        );
-                      }
-                      if (constraints.maxWidth < 1320) {
-                        return Column(
-                          children: [
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(child: overdue),
-                                const SizedBox(width: 14),
-                                Expanded(child: couldNotComplete),
-                              ],
-                            ),
-                            const SizedBox(height: 14),
-                            cancelled,
-                          ],
-                        );
-                      }
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(child: overdue),
-                          const SizedBox(width: 14),
-                          Expanded(child: couldNotComplete),
-                          const SizedBox(width: 14),
-                          Expanded(child: cancelled),
-                        ],
-                      );
-                    },
-                  ),
-                if (showPanel('summary') &&
-                    (showPanel('technician_performance') ||
-                        showPanel('secretary_performance') ||
-                        showPanel('today_schedule')))
-                  const SizedBox(height: 14),
-                if (showPanel('technician_performance') ||
-                    showPanel('secretary_performance') ||
-                    showPanel('today_schedule'))
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final panels = <Widget>[
-                        if (showPanel('technician_performance'))
-                          _StaffPerformancePanel(
-                            title: 'Bugünkü Tekniker Performansı',
-                            staff: bundle.technicianPerformance,
-                            staffLabel: 'Tekniker',
-                            countLabel: 'Toplam İş',
-                            showOutcomeColumns: true,
-                            onOpenAll: () => context.go('/manager/reports'),
-                            onOpenRow: (_) => context.go('/manager/service-planning'),
-                          ),
-                        if (showPanel('secretary_performance'))
-                          _StaffPerformancePanel(
-                            title: 'Bugünkü Sekreter Performansı',
-                            staff: bundle.secretaryPerformance,
-                            staffLabel: 'Sekreter',
-                            countLabel: 'Alınan İş',
-                            onOpenAll: () => context.go('/manager/reports'),
-                            onOpenRow: (_) => context.go('/manager/reports'),
-                          ),
-                        if (showPanel('today_schedule'))
-                          _DailyProgramPanel(rows: bundle.technicianPerformance),
-                      ];
-                      if (constraints.maxWidth >= 1120) {
-                        return Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: _withHorizontalGaps(panels, 12)
-                              .map((item) => item is SizedBox
-                                  ? item
-                                  : Expanded(child: item))
-                              .toList(growable: false),
-                        );
-                      }
-                      return Column(children: _withVerticalGaps(panels, 12));
-                    },
-                  ),
-                if ((showPanel('technician_performance') ||
-                        showPanel('secretary_performance') ||
-                        showPanel('today_schedule')) &&
-                    (showPanel('recent_payments') || showPanel('quick_access')))
-                  const SizedBox(height: 14),
-                if (showPanel('recent_payments') || showPanel('quick_access'))
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final panels = <Widget>[
-                        if (showPanel('recent_payments'))
-                          _PaymentsPanel(rows: bundle.payments),
-                        if (showPanel('quick_access')) const _QuickAccessPanel(),
-                      ];
-                      if (constraints.maxWidth >= 900) {
-                        return Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: _withHorizontalGaps(panels, 12)
-                              .map((item) => item is SizedBox
-                                  ? item
-                                  : Expanded(child: item))
-                              .toList(growable: false),
-                        );
-                      }
-                      return Column(children: _withVerticalGaps(panels, 12));
-                    },
-                  ),
+                for (var i = 0; i < panels.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 18),
+                  panels[i],
+                ],
               ],
             ),
           );
@@ -697,29 +666,20 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
     );
   }
 
-  List<Widget> _withHorizontalGaps(List<Widget> items, double gap) {
-    final result = <Widget>[];
-    for (var index = 0; index < items.length; index++) {
-      if (index > 0) result.add(SizedBox(width: gap));
-      result.add(items[index]);
-    }
-    return result;
-  }
-
-  List<Widget> _withVerticalGaps(List<Widget> items, double gap) {
-    final result = <Widget>[];
-    for (var index = 0; index < items.length; index++) {
-      if (index > 0) result.add(SizedBox(height: gap));
-      result.add(items[index]);
-    }
-    return result;
-  }
-
   bool _isToday(DateTime value) => _isSameDay(value, DateTime.now());
 
   bool _isSameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
 }
+
+final ButtonStyle _dashLinkStyle = FilledButton.styleFrom(
+  backgroundColor: const Color(0xFFE6F0FF),
+  foregroundColor: const Color(0xFF175BC0),
+  minimumSize: const Size(0, 42),
+  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+  textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+);
 
 class _PeriodButton extends StatelessWidget {
   const _PeriodButton({
@@ -734,11 +694,17 @@ class _PeriodButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 5),
-      child: selected
-          ? FilledButton.tonal(onPressed: onTap, child: Text(label))
-          : TextButton(onPressed: onTap, child: Text(label)),
+    return FilledButton(
+      style: selected
+        ? FilledButton.styleFrom(
+            backgroundColor: const Color(0xFF1764D8),
+            foregroundColor: Colors.white,
+            minimumSize: const Size(0, 42),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          )
+        : _dashLinkStyle,
+      onPressed: onTap,
+      child: Text(label),
     );
   }
 }
@@ -926,10 +892,11 @@ class _StaffRow {
 }
 
 class _SummaryCards extends StatelessWidget {
-  const _SummaryCards({required this.bundle, required this.loading});
+  const _SummaryCards({required this.bundle, required this.loading, required this.isToday});
 
   final _DashboardBundle bundle;
   final bool loading;
+  final bool isToday;
 
   @override
   Widget build(BuildContext context) {
@@ -946,7 +913,7 @@ class _SummaryCards extends StatelessWidget {
         link: 'Tüm Müşteriler',
         icon: Icons.groups_2_outlined,
         color: const Color(0xFF2879F5),
-        onTap: () => context.go('/manager/customers'),
+        onTap: () => context.push('/manager/customers'),
       ),
       _SummaryData(
         title: 'Aktif Servis',
@@ -955,16 +922,16 @@ class _SummaryCards extends StatelessWidget {
         link: 'Aktif Servisler',
         icon: Icons.business_center_outlined,
         color: const Color(0xFF7559E8),
-        onTap: () => context.go('/manager/service-requests'),
+        onTap: () => context.push('/manager/service-requests'),
       ),
       _SummaryData(
-        title: 'Bugünkü İş',
+        title: isToday ? 'Bugünkü İş' : 'Dönemin İşleri',
         value: loading ? '…' : '${bundle.jobCount}',
         subtitle: 'Teknikerlerin seçili dönemdeki işi',
         link: 'Günlük İş Programı',
         icon: Icons.event_available_outlined,
         color: const Color(0xFF37B766),
-        onTap: () => context.go('/manager/service-planning'),
+        onTap: () => context.push('/manager/service-planning'),
       ),
       _SummaryData(
         title: 'Geciken İşler',
@@ -973,33 +940,33 @@ class _SummaryCards extends StatelessWidget {
         link: 'Gecikenleri Gör',
         icon: Icons.warning_amber_rounded,
         color: const Color(0xFFE34D59),
-        onTap: () => context.go('/manager/service-planning?filter=overdue'),
+        onTap: () => context.push('/manager/service-planning?filter=overdue'),
       ),
       _SummaryData(
-        title: 'Bugünkü Ciro',
+        title: isToday ? 'Bugünkü Ciro' : 'Dönemin Cirosu',
         value: loading ? '…' : money.format(bundle.revenue),
         subtitle: 'Seçili dönemde oluşan ciro',
         link: 'Ciro Raporu',
         icon: Icons.currency_lira_rounded,
         color: const Color(0xFFF19A39),
-        onTap: () => context.go('/manager/reports'),
+        onTap: () => context.push('/manager/reports'),
       ),
       _SummaryData(
-        title: 'Bugünkü Tahsilat',
+        title: isToday ? 'Bugünkü Tahsilat' : 'Dönemin Tahsilatı',
         value: loading ? '…' : money.format(bundle.collection),
         subtitle: 'Tahsil edilen toplam tutar',
         link: 'Tahsilat Raporu',
         icon: Icons.account_balance_wallet_outlined,
         color: const Color(0xFF15B8BE),
-        onTap: () => context.go('/manager/payments'),
+        onTap: () => context.push('/manager/payments'),
       ),
     ];
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final count = constraints.maxWidth >= 1320
+        final count = constraints.maxWidth >= 1500
             ? 6
-            : constraints.maxWidth >= 760
+            : constraints.maxWidth >= 800
                 ? 3
                 : constraints.maxWidth >= 500
                     ? 2
@@ -1012,7 +979,7 @@ class _SummaryCards extends StatelessWidget {
             crossAxisCount: count,
             crossAxisSpacing: 12,
             mainAxisSpacing: 12,
-            childAspectRatio: count == 1 ? 2.5 : 1.65,
+            mainAxisExtent: 136,
           ),
           itemBuilder: (context, index) => _SummaryCard(data: cards[index]),
         );
@@ -1043,89 +1010,57 @@ class _SummaryData {
 
 class _SummaryCard extends StatelessWidget {
   const _SummaryCard({required this.data});
-
   final _SummaryData data;
 
   @override
   Widget build(BuildContext context) {
+    final dark = Color.lerp(data.color, const Color(0xFF111F4A), .35)!;
     return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: data.onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFFE1E8F0)),
+      borderRadius: BorderRadius.circular(15),
+      clipBehavior: Clip.antiAlias,
+      child: Ink(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [Color.lerp(data.color, dark, .30)!, dark],
+            begin: Alignment.topLeft, end: Alignment.bottomRight,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 46,
-                    height: 46,
-                    decoration: BoxDecoration(
-                      color: data.color.withValues(alpha: .11),
-                      shape: BoxShape.circle,
+          borderRadius: BorderRadius.circular(15),
+        ),
+        child: InkWell(
+          onTap: data.onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 37, height: 37,
+                      decoration: BoxDecoration(color: Colors.white.withValues(alpha: .18), shape: BoxShape.circle),
+                      child: Icon(data.icon, color: Colors.white, size: 21),
                     ),
-                    child: Icon(data.icon, color: data.color, size: 24),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
+                    const SizedBox(width: 11),
+                    Expanded(child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          data.title,
-                          style: const TextStyle(
-                            color: Color(0xFF586A7E),
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            data.value,
-                            style: const TextStyle(
-                              color: Color(0xFF071D34),
-                              fontSize: 23,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          data.subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Color(0xFF718197),
-                            fontSize: 11,
-                          ),
-                        ),
+                        Text(data.title, maxLines: 2, overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
+                        const SizedBox(height: 3),
+                        FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+                          child: Text(data.value, style: const TextStyle(color: Colors.white, fontSize: 27, fontWeight: FontWeight.w900))),
                       ],
-                    ),
-                  ),
-                ],
-              ),
-              const Spacer(),
-              Align(
-                alignment: Alignment.center,
-                child: TextButton.icon(
-                  onPressed: data.onTap,
-                  label: Text(data.link),
-                  icon: const Icon(Icons.arrow_forward_rounded, size: 16),
+                    )),
+                  ],
                 ),
-              ),
-            ],
+                const Spacer(),
+                Row(children: [
+                  Expanded(child: Text(data.link, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700))),
+                  const Icon(Icons.arrow_forward_rounded, color: Colors.white, size: 19),
+                ]),
+              ],
+            ),
           ),
         ),
       ),
@@ -1159,7 +1094,7 @@ class _StaffPerformancePanel extends StatelessWidget {
       symbol: '₺',
       decimalDigits: 2,
     );
-    final visible = staff.take(4).toList(growable: false);
+    final visible = staff;
     final total = visible.fold<int>(0, (sum, row) => sum + row.total);
     final completed = visible.fold<int>(0, (sum, row) => sum + row.completed);
     final pending = visible.fold<int>(0, (sum, row) => sum + row.pending);
@@ -1170,14 +1105,14 @@ class _StaffPerformancePanel extends StatelessWidget {
 
     return _WhitePanel(
       title: title,
-      action: TextButton.icon(
+      action: FilledButton.tonalIcon(style: _dashLinkStyle, 
         onPressed: onOpenAll,
         label: const Text('Tümünü Gör'),
         icon: const Icon(Icons.arrow_forward_rounded, size: 16),
       ),
-      child: Builder(
-        builder: (context) {
-          final mobile = MediaQuery.sizeOf(context).width < 700;
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final mobile = constraints.maxWidth < 740;
           return Column(
         children: [
           if (!mobile)
@@ -1208,7 +1143,7 @@ class _StaffPerformancePanel extends StatelessWidget {
               ),
           if (!mobile) const Divider(height: 1),
           if (!mobile) Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
             child: Row(
               children: [
                 const Expanded(
@@ -1232,14 +1167,6 @@ class _StaffPerformancePanel extends StatelessWidget {
                 ),
                 const SizedBox(width: 22),
               ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: TextButton.icon(
-              onPressed: onOpenAll,
-              label: Text('$staffLabel Performans Raporu'),
-              icon: const Icon(Icons.arrow_forward_rounded, size: 16),
             ),
           ),
         ],
@@ -1268,7 +1195,7 @@ class _MobilePerformanceRow extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1336,18 +1263,18 @@ class _PerformanceHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     const style = TextStyle(
       color: Color(0xFF68798C),
-      fontSize: 10.5,
+      fontSize: 12,
       fontWeight: FontWeight.w700,
     );
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
       child: Row(
         children: [
           Expanded(flex: 4, child: Text(first, style: style)),
           Expanded(child: Text(second, textAlign: TextAlign.center, style: style)),
-          const Expanded(child: Text('Tamamlanan', textAlign: TextAlign.center, style: style)),
+          const Expanded(child: Text('Yapıldı', textAlign: TextAlign.center, style: style)),
           if (showOutcomeColumns)
-            const Expanded(child: Text('Tamamlan.', textAlign: TextAlign.center, style: style)),
+            const Expanded(child: Text('Yapılmadı', textAlign: TextAlign.center, style: style)),
           if (showOutcomeColumns)
             const Expanded(child: Text('İptal', textAlign: TextAlign.center, style: style)),
           const Expanded(child: Text('Bekleyen', textAlign: TextAlign.center, style: style)),
@@ -1378,7 +1305,7 @@ class _PerformanceRow extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
         child: Row(
           children: [
             Expanded(
@@ -1403,7 +1330,7 @@ class _PerformanceRow extends StatelessWidget {
                       row.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                     ),
                   ),
                 ],
@@ -1421,7 +1348,7 @@ class _PerformanceRow extends StatelessWidget {
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerRight,
-                child: Text(money.format(row.turnover), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5)),
+                child: Text(money.format(row.turnover), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
               ),
             ),
             const SizedBox(width: 4),
@@ -1444,8 +1371,8 @@ class _CouldNotCompleteJobsPanel extends StatelessWidget {
     final mobile = MediaQuery.sizeOf(context).width < 760;
     return _WhitePanel(
       title: 'Tamamlanamayan İşler',
-      action: TextButton.icon(
-        onPressed: () => context.go('/manager/service-requests'),
+      action: FilledButton.tonalIcon(style: _dashLinkStyle, 
+        onPressed: () => context.push('/manager/service-requests'),
         icon: const Icon(Icons.arrow_forward_rounded, size: 16),
         label: Text(rows.isEmpty ? 'Servisleri Aç' : 'Tümünü Gör (${rows.length})'),
       ),
@@ -1453,7 +1380,7 @@ class _CouldNotCompleteJobsPanel extends StatelessWidget {
         children: [
           if (!mobile) ...[
             const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              padding: EdgeInsets.symmetric(horizontal: 18, vertical: 12),
               child: Row(children: [
                 Expanded(flex: 3, child: Text('Müşteri', style: _OverdueJobsPanel._overdueHeaderStyle)),
                 Expanded(flex: 3, child: Text('Tekniker', style: _OverdueJobsPanel._overdueHeaderStyle)),
@@ -1552,7 +1479,7 @@ class _CouldNotCompleteJobRow extends StatelessWidget {
       return InkWell(
         onTap: showReason,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1561,9 +1488,9 @@ class _CouldNotCompleteJobRow extends StatelessWidget {
                 Text(when, style: const TextStyle(fontSize: 11, color: Color(0xFF68798C))),
               ]),
               const SizedBox(height: 5),
-              Text('Tekniker: $technician', style: const TextStyle(fontSize: 11.5, color: Color(0xFF526175))),
+              Text('Tekniker: $technician', style: const TextStyle(fontSize: 13, color: Color(0xFF526175))),
               const SizedBox(height: 4),
-              Text('Sebep: $reason', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: Color(0xFFF18722), fontWeight: FontWeight.w800)),
+              Text('Sebep: $reason', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: Color(0xFFF18722), fontWeight: FontWeight.w800)),
               const Divider(height: 18),
             ],
           ),
@@ -1574,12 +1501,12 @@ class _CouldNotCompleteJobRow extends StatelessWidget {
     return InkWell(
       onTap: showReason,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
         child: Row(children: [
-          Expanded(flex: 3, child: Text(customer, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12))),
-          Expanded(flex: 3, child: Text(technician, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5))),
-          Expanded(flex: 4, child: Text(reason, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Color(0xFFF18722), fontWeight: FontWeight.w800, fontSize: 11.5))),
-          Expanded(flex: 2, child: Text(when, textAlign: TextAlign.right, style: const TextStyle(fontSize: 10.5, color: Color(0xFF68798C)))),
+          Expanded(flex: 3, child: Text(customer, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14))),
+          Expanded(flex: 3, child: Text(technician, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13))),
+          Expanded(flex: 4, child: Text(reason, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Color(0xFFF18722), fontWeight: FontWeight.w800, fontSize: 13))),
+          Expanded(flex: 2, child: Text(when, textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, color: Color(0xFF68798C)))),
         ]),
       ),
     );
@@ -1597,8 +1524,8 @@ class _CancelledJobsPanel extends StatelessWidget {
     final mobile = MediaQuery.sizeOf(context).width < 760;
     return _WhitePanel(
       title: 'İptal Edilen İşler',
-      action: TextButton.icon(
-        onPressed: () => context.go('/manager/service-requests'),
+      action: FilledButton.tonalIcon(style: _dashLinkStyle, 
+        onPressed: () => context.push('/manager/service-requests'),
         icon: const Icon(Icons.arrow_forward_rounded, size: 16),
         label: Text(rows.isEmpty ? 'Servisleri Aç' : 'Tümünü Gör (${rows.length})'),
       ),
@@ -1606,7 +1533,7 @@ class _CancelledJobsPanel extends StatelessWidget {
         children: [
           if (!mobile) ...[
             const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              padding: EdgeInsets.symmetric(horizontal: 18, vertical: 12),
               child: Row(children: [
                 Expanded(flex: 3, child: Text('Müşteri', style: _OverdueJobsPanel._overdueHeaderStyle)),
                 Expanded(flex: 3, child: Text('Tekniker', style: _OverdueJobsPanel._overdueHeaderStyle)),
@@ -1686,7 +1613,7 @@ class _CancelledJobRow extends StatelessWidget {
 
     final child = mobile
         ? Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Expanded(child: Text(customer, style: const TextStyle(fontWeight: FontWeight.w900))),
@@ -1696,12 +1623,12 @@ class _CancelledJobRow extends StatelessWidget {
               Text('Tekniker: $technician', style: const TextStyle(fontSize: 12, color: Color(0xFF496273))),
               Text('Sekreter: $secretary', style: const TextStyle(fontSize: 12, color: Color(0xFF496273))),
               Text('İptal eden: $actor', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFFE05252))),
-              Text('İptal zamanı: $when', style: const TextStyle(fontSize: 11.5, color: Color(0xFF68798C))),
+              Text('İptal zamanı: $when', style: const TextStyle(fontSize: 13, color: Color(0xFF68798C))),
               const Divider(height: 18),
             ]),
           )
         : Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
             child: Row(children: [
               Expanded(flex: 3, child: Text(customer, style: const TextStyle(fontWeight: FontWeight.w800))),
               Expanded(flex: 3, child: Text(technician, overflow: TextOverflow.ellipsis)),
@@ -1745,15 +1672,15 @@ class _OverdueJobsPanel extends StatelessWidget {
 
     return _WhitePanel(
       title: 'Geciken İşler',
-      action: TextButton.icon(
-        onPressed: () => context.go('/manager/service-planning?filter=overdue'),
+      action: FilledButton.tonalIcon(style: _dashLinkStyle, 
+        onPressed: () => context.push('/manager/service-planning?filter=overdue'),
         label: Text(rows.isEmpty ? 'Takvimi Aç' : 'Tümünü Gör (${rows.length})'),
         icon: const Icon(Icons.arrow_forward_rounded, size: 16),
       ),
       child: Column(
         children: [
           const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            padding: EdgeInsets.symmetric(horizontal: 18, vertical: 12),
             child: Row(
               children: [
                 Expanded(flex: 3, child: Text('Müşteri', style: _overdueHeaderStyle)),
@@ -1777,7 +1704,7 @@ class _OverdueJobsPanel extends StatelessWidget {
 
   static const _overdueHeaderStyle = TextStyle(
     color: Color(0xFF68798C),
-    fontSize: 10.5,
+    fontSize: 12,
     fontWeight: FontWeight.w700,
   );
 }
@@ -1810,9 +1737,9 @@ class _OverdueJobRow extends StatelessWidget {
     ).toString();
 
     return InkWell(
-      onTap: () => context.go(target),
+      onTap: () => context.push(target),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
         child: Row(
           children: [
             Expanded(
@@ -1821,7 +1748,7 @@ class _OverdueJobRow extends StatelessWidget {
                 customer.isEmpty ? 'Müşteri' : customer,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
               ),
             ),
             Expanded(
@@ -1836,7 +1763,7 @@ class _OverdueJobRow extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 13,
                         fontWeight: FontWeight.w700,
                         color: technician == 'Atanmadı'
                             ? const Color(0xFFE34D59)
@@ -1853,7 +1780,7 @@ class _OverdueJobRow extends StatelessWidget {
                 serviceType.isEmpty ? 'Servis' : serviceType,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11.5, color: Color(0xFF526175)),
+                style: const TextStyle(fontSize: 13, color: Color(0xFF526175)),
               ),
             ),
             Expanded(
@@ -1861,7 +1788,7 @@ class _OverdueJobRow extends StatelessWidget {
               child: Text(
                 planned == null ? '-' : DateFormat('dd.MM.yyyy').format(planned),
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
               ),
             ),
             Expanded(
@@ -1872,7 +1799,7 @@ class _OverdueJobRow extends StatelessWidget {
                 style: const TextStyle(
                   color: Color(0xFFE34D59),
                   fontWeight: FontWeight.w900,
-                  fontSize: 11.5,
+                  fontSize: 13,
                 ),
               ),
             ),
@@ -1892,7 +1819,7 @@ class _DailyProgramPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final visible = rows.take(4).toList(growable: false);
+    final visible = rows;
     final total = visible.fold<int>(0, (sum, row) => sum + row.total);
     final completed = visible.fold<int>(0, (sum, row) => sum + row.completed);
     final couldNotComplete =
@@ -1903,9 +1830,9 @@ class _DailyProgramPanel extends StatelessWidget {
 
     if (mobile) {
       return _WhitePanel(
-        title: 'Bugünkü İş Programı',
-        action: TextButton.icon(
-          onPressed: () => context.go('/manager/service-planning'),
+        title: 'İş Programı',
+        action: FilledButton.tonalIcon(style: _dashLinkStyle, 
+          onPressed: () => context.push('/manager/service-planning'),
           label: const Text('Tümünü Gör'),
           icon: const Icon(Icons.arrow_forward_rounded, size: 16),
         ),
@@ -1917,7 +1844,7 @@ class _DailyProgramPanel extends StatelessWidget {
               for (final row in visible)
                 _MobileDailyProgramRow(
                   row: row,
-                  onTap: () => context.go('/manager/service-planning'),
+                  onTap: () => context.push('/manager/service-planning'),
                 ),
             if (visible.isNotEmpty)
               Padding(
@@ -1940,22 +1867,22 @@ class _DailyProgramPanel extends StatelessWidget {
     }
 
     return _WhitePanel(
-      title: 'Bugünkü İş Programı',
-      action: TextButton.icon(
-        onPressed: () => context.go('/manager/service-planning'),
+      title: 'İş Programı',
+      action: FilledButton.tonalIcon(style: _dashLinkStyle, 
+        onPressed: () => context.push('/manager/service-planning'),
         label: const Text('Tümünü Gör'),
         icon: const Icon(Icons.arrow_forward_rounded, size: 16),
       ),
       child: Column(
         children: [
           const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            padding: EdgeInsets.symmetric(horizontal: 18, vertical: 12),
             child: Row(
               children: [
                 Expanded(flex: 4, child: Text('Tekniker', style: _headerStyle)),
                 Expanded(child: Text('Toplam İş', textAlign: TextAlign.center, style: _headerStyle)),
-                Expanded(child: Text('Tamamlanan', textAlign: TextAlign.center, style: _headerStyle)),
-                Expanded(child: Text('Tamamlan.', textAlign: TextAlign.center, style: _headerStyle)),
+                Expanded(child: Text('Yapıldı', textAlign: TextAlign.center, style: _headerStyle)),
+                Expanded(child: Text('Yapılmadı', textAlign: TextAlign.center, style: _headerStyle)),
                 Expanded(child: Text('İptal', textAlign: TextAlign.center, style: _headerStyle)),
                 Expanded(child: Text('Bekleyen', textAlign: TextAlign.center, style: _headerStyle)),
                 SizedBox(width: 22),
@@ -1968,9 +1895,9 @@ class _DailyProgramPanel extends StatelessWidget {
           else
             for (final row in visible)
               InkWell(
-                onTap: () => context.go('/manager/service-planning'),
+                onTap: () => context.push('/manager/service-planning'),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
                   child: Row(
                     children: [
                       Expanded(
@@ -1986,7 +1913,7 @@ class _DailyProgramPanel extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(width: 8),
-                            Expanded(child: Text(row.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12))),
+                            Expanded(child: Text(row.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14))),
                           ],
                         ),
                       ),
@@ -2002,7 +1929,7 @@ class _DailyProgramPanel extends StatelessWidget {
               ),
           const Divider(height: 1),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
             child: Row(
               children: [
                 const Expanded(flex: 4, child: Text('Toplam', style: TextStyle(fontWeight: FontWeight.w900))),
@@ -2015,14 +1942,6 @@ class _DailyProgramPanel extends StatelessWidget {
               ],
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: TextButton.icon(
-              onPressed: () => context.go('/manager/service-planning'),
-              label: const Text('Günlük İş Programı'),
-                    icon: const Icon(Icons.arrow_forward_rounded, size: 16),
-            ),
-          ),
         ],
       ),
     );
@@ -2030,7 +1949,7 @@ class _DailyProgramPanel extends StatelessWidget {
 
   static const _headerStyle = TextStyle(
     color: Color(0xFF68798C),
-    fontSize: 10.5,
+    fontSize: 12,
     fontWeight: FontWeight.w700,
   );
 }
@@ -2045,7 +1964,7 @@ class _MobileDailyProgramRow extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -2095,16 +2014,16 @@ class _PaymentsPanel extends StatelessWidget {
     final total = rows.fold<double>(0, (sum, row) => sum + _asDouble(row['amount']));
 
     return _WhitePanel(
-      title: 'Bugünkü Tahsilatlar',
-      action: TextButton.icon(
-        onPressed: () => context.go('/manager/payments'),
+      title: 'Dönemin Tahsilatları',
+      action: FilledButton.tonalIcon(style: _dashLinkStyle, 
+        onPressed: () => context.push('/manager/payments'),
         label: const Text('Tümünü Gör'),
         icon: const Icon(Icons.arrow_forward_rounded, size: 16),
       ),
       child: Column(
         children: [
           const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            padding: EdgeInsets.symmetric(horizontal: 18, vertical: 12),
             child: Row(
               children: [
                 Expanded(flex: 3, child: Text('Müşteri', style: _paymentHeaderStyle)),
@@ -2122,20 +2041,12 @@ class _PaymentsPanel extends StatelessWidget {
             for (final row in visible) _PaymentRow(row: row, money: money),
           const Divider(height: 1),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
             child: Row(
               children: [
                 const Expanded(child: Text('Toplam Tahsilat', style: TextStyle(fontWeight: FontWeight.w900))),
                 Text(money.format(total), style: const TextStyle(color: Color(0xFF12A35A), fontWeight: FontWeight.w900)),
               ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: TextButton.icon(
-              onPressed: () => context.go('/manager/payments'),
-              label: const Text('Tahsilat Raporu'),
-                    icon: const Icon(Icons.arrow_forward_rounded, size: 16),
             ),
           ),
         ],
@@ -2145,7 +2056,7 @@ class _PaymentsPanel extends StatelessWidget {
 
   static const _paymentHeaderStyle = TextStyle(
     color: Color(0xFF68798C),
-    fontSize: 10.5,
+    fontSize: 12,
     fontWeight: FontWeight.w700,
   );
 }
@@ -2178,25 +2089,25 @@ class _PaymentRow extends StatelessWidget {
     final date = DateTime.tryParse(row['payment_date']?.toString() ?? '')?.toLocal();
 
     return InkWell(
-      onTap: () => context.go('/manager/payments'),
+      onTap: () => context.push('/manager/payments'),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
         child: Row(
           children: [
             Expanded(
               flex: 3,
-              child: Text(customerName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 11.5)),
+              child: Text(customerName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
             ),
             Expanded(
               flex: 3,
-              child: Text(action, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5)),
+              child: Text(action, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
             ),
             Expanded(
               flex: 2,
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerRight,
-                child: Text(money.format(_asDouble(row['amount'])), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5)),
+                child: Text(money.format(_asDouble(row['amount'])), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
               ),
             ),
             Expanded(
@@ -2221,13 +2132,15 @@ class _QuickAccessPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final actions = <_QuickAction>[
       _QuickAction('Müşteriler', 'Müşteri listesine git', Icons.groups_2_outlined, const Color(0xFF2879F5), '/manager/customers'),
-      _QuickAction('Yeni Servis Talebi', 'Servis talebi oluştur', Icons.add_box_outlined, const Color(0xFF7559E8), '/manager/customers'),
-      _QuickAction('Servis Talepleri', 'Tüm servis talepleri', Icons.event_note_outlined, const Color(0xFFF19A39), '/manager/service-requests'),
+      _QuickAction('Yeni müşteri / iş', 'Yeni kayıt oluştur', Icons.add_box_outlined, const Color(0xFF7559E8), '/manager/customers/new'),
+      _QuickAction('Alınan işler', 'Ortak iş havuzu', Icons.event_note_outlined, const Color(0xFFF19A39), '/manager/service-requests'),
       _QuickAction('Teknikerler', 'Tekniker listesi', Icons.engineering_outlined, const Color(0xFF2879F5), '/manager/users'),
       _QuickAction('Stok & Ürünler', 'Ürün ve stok yönetimi', Icons.inventory_2_outlined, const Color(0xFF37B766), '/manager/products'),
       _QuickAction('Tahsilatlar', 'Tahsilat işlemleri', Icons.account_balance_wallet_outlined, const Color(0xFF15B8BE), '/manager/payments'),
       _QuickAction('Raporlar', 'Tüm raporlar', Icons.bar_chart_rounded, const Color(0xFF7559E8), '/manager/reports'),
       _QuickAction('Ayarlar', 'Sistem ayarları', Icons.settings_outlined, const Color(0xFF637083), '/manager/settings'),
+      _QuickAction('Kasa', 'Gelir ve giderler', Icons.account_balance_wallet_outlined, const Color(0xFF087D69), '/manager/cash'),
+      _QuickAction('Arama performansı', 'Personel arama raporu', Icons.phone_in_talk_outlined, const Color(0xFFB5691A), '/manager/call-performance'),
       _QuickAction('Bildirimler', 'Sistem bildirimleri', Icons.notifications_none_rounded, const Color(0xFFE55757), '/notifications'),
     ];
 
@@ -2237,7 +2150,7 @@ class _QuickAccessPanel extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final count = constraints.maxWidth >= 660 ? 3 : constraints.maxWidth >= 420 ? 2 : 1;
+            final count = constraints.maxWidth >= 1500 ? 6 : constraints.maxWidth >= 1100 ? 4 : constraints.maxWidth >= 760 ? 3 : constraints.maxWidth >= 460 ? 2 : 1;
             return GridView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
@@ -2246,21 +2159,21 @@ class _QuickAccessPanel extends StatelessWidget {
                 crossAxisCount: count,
                 crossAxisSpacing: 10,
                 mainAxisSpacing: 10,
-                childAspectRatio: count == 1 ? 4 : 2.6,
+                mainAxisExtent: 84,
               ),
               itemBuilder: (context, index) {
                 final action = actions[index];
                 return Material(
-                  color: Colors.white,
+                  color: action.color.withValues(alpha: .10),
                   borderRadius: BorderRadius.circular(12),
                   child: InkWell(
-                    onTap: () => context.go(action.route),
+                    onTap: () => context.push(action.route),
                     borderRadius: BorderRadius.circular(12),
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFE3E9F0)),
+                        border: Border.all(color: action.color.withValues(alpha: .23)),
                       ),
                       child: Row(
                         children: [
@@ -2268,7 +2181,7 @@ class _QuickAccessPanel extends StatelessWidget {
                             width: 38,
                             height: 38,
                             decoration: BoxDecoration(
-                              color: action.color.withValues(alpha: .10),
+                              color: action.color.withValues(alpha: .18),
                               shape: BoxShape.circle,
                             ),
                             child: Icon(action.icon, color: action.color, size: 20),
@@ -2279,12 +2192,14 @@ class _QuickAccessPanel extends StatelessWidget {
                               mainAxisAlignment: MainAxisAlignment.center,
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(action.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5)),
-                                const SizedBox(height: 2),
-                                Text(action.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Color(0xFF718197), fontSize: 9.5)),
+                                Text(action.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                                const SizedBox(height: 3),
+                                Text(action.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Color(0xFF52647A), fontSize: 12)),
                               ],
                             ),
                           ),
+                          const SizedBox(width: 4),
+                          Icon(Icons.chevron_right_rounded, color: action.color, size: 20),
                         ],
                       ),
                     ),
@@ -2327,7 +2242,7 @@ class _WhitePanel extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 10, 7),
+            padding: const EdgeInsets.fromLTRB(18, 14, 16, 14),
             child: Row(
               children: [
                 Expanded(
@@ -2335,8 +2250,8 @@ class _WhitePanel extends StatelessWidget {
                     title,
                     style: const TextStyle(
                       color: Color(0xFF071D34),
-                      fontSize: 15,
-                      fontWeight: FontWeight.w900,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                 ),
@@ -2363,7 +2278,7 @@ class _EmptyPanelText extends StatelessWidget {
         child: Text(
           text,
           textAlign: TextAlign.center,
-          style: const TextStyle(color: Color(0xFF718197), fontSize: 12),
+          style: const TextStyle(color: Color(0xFF718197), fontSize: 14),
         ),
       ),
     );
@@ -2393,3 +2308,4 @@ double _asDouble(Object? value) {
   if (value is num) return value.toDouble();
   return double.tryParse(value?.toString() ?? '') ?? 0;
 }
+

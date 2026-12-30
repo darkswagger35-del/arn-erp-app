@@ -45,7 +45,6 @@ import '../features/customer_portal/presentation/customer_portal_screen.dart';
 import '../features/maintenance/presentation/historical_customer_screen.dart';
 import '../features/maintenance/presentation/upcoming_maintenance_screen.dart';
 import '../features/data_transfer/presentation/excel_transfer_screen.dart';
-import '../features/location_tracking/presentation/technician_locations_screen.dart';
 
 
 final rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'rootNavigator');
@@ -178,7 +177,6 @@ String? resolveRouteRedirect({
     case '/manager/maintenance':
     case '/manager/customers/historical':
     case '/manager/excel-transfer':
-    case '/manager/technician-locations':
       if (currentRole != AppRole.manager && currentRole != AppRole.admin) {
         return _fallbackRouteForRole(currentRole);
       }
@@ -393,10 +391,6 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const DispatchBoardScreen(),
       ),
       GoRoute(
-        path: '/manager/technician-locations',
-        builder: (context, state) => const TechnicianLocationsScreen(),
-      ),
-      GoRoute(
         path: '/manager/service-planning',
         builder: (context, state) => ServicePlanningScreen(
           initialFilter: state.uri.queryParameters['filter'],
@@ -602,4 +596,5 @@ class _PlatformAdminGate extends ConsumerWidget {
     );
   }
 }
+
 

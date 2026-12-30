@@ -43,18 +43,9 @@
 					<string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
 					<key>UISceneStoryboardFile</key>
 					<string>Main</string>
-				
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Tekniker rotasını mevcut konumdan optimize etmek için konum kullanılır.</string>
 </dict>
 			</array>
-		
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Tekniker rotasını mevcut konumdan optimize etmek için konum kullanılır.</string>
 </dict>
-	
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Tekniker rotasını mevcut konumdan optimize etmek için konum kullanılır.</string>
 </dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
@@ -75,8 +66,6 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Tekniker rotasını mevcut konumdan optimize etmek için konum kullanılır.</string>
 </dict>
 </plist>
+
