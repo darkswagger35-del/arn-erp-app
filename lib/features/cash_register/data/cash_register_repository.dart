@@ -6,7 +6,7 @@ class CashRegisterRepository {
 
   Future<Map<String, dynamic>> summary() async {
     final raw = await client
-        .rpc('cash_register_summary_v66')
+        .rpc('cash_register_summary_v69')
         .timeout(const Duration(seconds: 6));
     return Map<String, dynamic>.from(raw as Map);
   }
@@ -85,3 +85,4 @@ class CashRegisterRepository {
     }).timeout(const Duration(seconds: 6));
   }
 }
+

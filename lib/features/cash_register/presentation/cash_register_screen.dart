@@ -1,3 +1,4 @@
+import '../../../core/widgets/finance_metric_card.dart';
 import 'dart:typed_data';
 
 import 'package:excel/excel.dart' hide Border;
@@ -534,13 +535,13 @@ class _CashRegisterScreenState extends ConsumerState<CashRegisterScreen> {
     required double monthCardNet,
     required double todayCardCommission,
   }) {
-    final cardWidth = width >= 1250 ? (width - 56) / 5 : width >= 760 ? (width - 28) / 3 : width >= 520 ? (width - 14) / 2 : width;
+    final cardWidth = width >= 1250 ? (width - 92) / 5 : width >= 760 ? (width - 64) / 3 : width >= 520 ? (width - 50) / 2 : width - 36;
     return Wrap(
       spacing: 14,
       runSpacing: 14,
       children: [
         _KpiCard(width: cardWidth, title: 'Ana Kasa Bakiyesi', value: money.format(mainCash), icon: Icons.account_balance_wallet_outlined, subtitle: 'Kredi kartları hariç'),
-        _KpiCard(width: cardWidth, title: 'Tekniker Kasalarında', value: money.format(personnelCash), icon: Icons.groups_2_outlined, subtitle: 'Henüz ana kasaya çekilmemiş'),
+        _KpiCard(width: cardWidth, title: 'Personel Kasalarında', value: money.format(personnelCash), icon: Icons.groups_2_outlined, subtitle: 'Henüz ana kasaya çekilmemiş'),
         _KpiCard(width: cardWidth, title: 'Bugün Nakit Tahsilat', value: money.format(todayCash), icon: Icons.payments_outlined, subtitle: 'Dün: ${money.format(yesterdayCash)}'),
         _KpiCard(width: cardWidth, title: 'Kart / POS Net', value: money.format(todayCardNet), icon: Icons.credit_card_outlined, subtitle: 'Bu ay: ${money.format(monthCardNet)} • Komisyon: ${money.format(todayCardCommission)}'),
         _KpiCard(width: cardWidth, title: 'Bugün Gider', value: money.format(todayExpense), icon: Icons.remove_circle_outline, subtitle: 'Dün: ${money.format(yesterdayExpense)}', negative: true),
@@ -1371,38 +1372,16 @@ class _KpiCard extends StatelessWidget {
   final bool negative;
 
   @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: width,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(17),
-          child: Row(
-            children: [
-              CircleAvatar(
-                radius: 22,
-                backgroundColor: negative ? const Color(0xFFFFE8E8) : const Color(0xFFE3F7F8),
-                child: Icon(icon, color: negative ? Colors.red : const Color(0xFF0AA7B5)),
-              ),
-              const SizedBox(width: 13),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: const TextStyle(color: Color(0xFF65788A), fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 4),
-                    Text(value, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
-                    const SizedBox(height: 3),
-                    Text(subtitle, style: const TextStyle(color: Color(0xFF72869A), fontSize: 12)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+ Widget build(BuildContext context) {
+   final color=negative?const Color(0xffbd515e):switch(icon){
+     Icons.groups_2_outlined=>const Color(0xff7954d7),
+     Icons.payments_outlined=>const Color(0xff119d73),
+     Icons.credit_card_outlined=>const Color(0xff8656d1),
+     Icons.trending_up_rounded=>const Color(0xff119d73),
+     _=>const Color(0xff168bd2),
+   };
+   return SizedBox(width:width,height:98,child:FinanceMetricCard(title:title,value:value,detail:subtitle,icon:icon,color:color));
+ }
 }
 
 class _CategoryCard extends StatelessWidget {
@@ -1501,3 +1480,4 @@ class _MovementCard extends StatelessWidget {
     );
   }
 }
+

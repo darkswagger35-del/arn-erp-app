@@ -14,7 +14,8 @@ import '../core/widgets/management_shell.dart';
 typedef Rec = Map<String,dynamic>;
 const blue=Color(0xff1764d8), ink=Color(0xff122e49);
 String day(DateTime d)=>DateFormat('yyyy-MM-dd').format(d);
-String stamp(dynamic x)=>x==null?'—':DateFormat('dd.MM.yyyy').format(DateTime.parse(x.toString()).toLocal());
+DateTime deskToday()=>DateUtils.dateOnly(DateTime.now().toUtc().add(const Duration(hours:3)));
+String stamp(dynamic x)=>x==null?'—':DateFormat('dd.MM.yyyy').format(DateTime.parse(x.toString()).isUtc?DateTime.parse(x.toString()).toUtc().add(const Duration(hours:3)):DateTime.parse(x.toString()));
 String digits(dynamic x)=>x.toString().replaceAll(RegExp('[^0-9]'),'');
 String phone(dynamic x){
  final n=digits(x); if(n.length<10)return x?.toString()??'—';
@@ -43,6 +44,9 @@ Widget stats(List<String> labels,List<int> values,void Function(int)? tap)=>Layo
   'Bekliyor':(const Color(0xffffad10),const Color(0xffcc650e),Icons.schedule),
   'Yapıldı':(const Color(0xff18b978),const Color(0xff008564),Icons.check_circle),
   'Yapılmadı':(const Color(0xffd98086),const Color(0xffa43a4a),Icons.cancel_outlined),
+  'Arama':(const Color(0xff0aaae4),blue,Icons.phone),
+  'Görüşme':(const Color(0xff18b978),const Color(0xff008564),Icons.forum),
+  'Alınan iş':(const Color(0xffffad10),const Color(0xffcc650e),Icons.assignment),
   'Tehir':(const Color(0xffb24df4),const Color(0xff7443ce),Icons.event_repeat),
  };
  return Padding(padding:const EdgeInsets.only(bottom:14),child:Wrap(spacing:10,runSpacing:10,children:List.generate(labels.length,(i){
@@ -116,7 +120,7 @@ class _Desk extends State<SimpleDesk>{
  final ids=List.filled(4,'');String service='maintenance';
  bool get jobs=>widget.mode=='jobs';
  bool get intake=>widget.mode=='new';
- @override void initState(){super.initState();if(!jobs&&!intake)state=widget.initialGroup;load();}
+ @override void initState(){super.initState();if(jobs){start=end=deskToday();}else if(!intake)state=widget.initialGroup;load();}
  @override void dispose(){for(final c in [search,product,...data]){c.dispose();}super.dispose();}
  void msg(String t){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(t)));}
  Future<void> load()async{
@@ -145,7 +149,7 @@ class _Desk extends State<SimpleDesk>{
  all.addAll(part);if(part.length<500)return all;
  }
  }
- void reset(){search.clear();product.clear();region=state=person=techFilter='';start=end=null;page=0;dateKind='Randevu günü';}
+ void reset(){search.clear();product.clear();region=state=person=techFilter='';start=end=jobs?deskToday():null;page=0;dateKind='Randevu günü';}
  void filter(){page=0;if(jobs){setState((){});}else{load();}}
  Widget calendar(String label,DateTime? value,ValueChanged<DateTime> change)=>field(label,OutlinedButton.icon(onPressed:()async{
  final d=await showDatePicker(context:context,initialDate:value??DateTime.now(),firstDate:DateTime(1990),lastDate:DateTime(2100));if(d!=null&&mounted)setState(()=>change(d));},icon:const Icon(Icons.calendar_month,size:17),label:Text(value==null?'Tarih seç':stamp(day(value)))),155);
@@ -248,6 +252,12 @@ class _Desk extends State<SimpleDesk>{
  panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
  Row(children:[Expanded(child:heading('İş arama ve filtreleme')),TextButton.icon(onPressed:visible.isEmpty?null:()=>exportRows(visible),icon:const Icon(Icons.download,size:18),label:const Text('Excel oluştur'))]),
  const SizedBox(height:10),
+ line([IconButton(tooltip:'Önceki gün',onPressed:()=>setState((){start=end=(start??deskToday()).subtract(const Duration(days:1));page=0;}),icon:const Icon(Icons.chevron_left)),
+ OutlinedButton.icon(onPressed:()=>setState((){start=end=deskToday();page=0;}),icon:const Icon(Icons.today),label:const Text('Bugün')),
+ Text(start==null&&end==null?'Tüm tarihler':start!=null&&end!=null&&day(start!)==day(end!)?stamp(day(start!)):'${start==null?'—':stamp(day(start!))} – ${end==null?'—':stamp(day(end!))}',style:const TextStyle(fontWeight:FontWeight.w800,color:ink)),
+ IconButton(tooltip:'Sonraki gün',onPressed:()=>setState((){start=end=(end??deskToday()).add(const Duration(days:1));page=0;}),icon:const Icon(Icons.chevron_right)),
+ TextButton(onPressed:()=>setState((){start=end=null;page=0;}),child:const Text('Tüm tarihler'))]),
+ const SizedBox(height:8),
  line([input('Müşteri adı / telefon',search,230),pick('Bölge',region,regions,(v)=>region=v,width:145),pick('Ürün / işlem',product.text,catalog,(v)=>product.text=v,width:175),pick('Sekreter',person,names.keys,(v)=>person=v,names:names,width:150),pick('Teknisyen',techFilter,techNames.keys,(v)=>techFilter=v,names:techNames,width:158),pick('Durum',state,states.values,(v)=>state=v,width:135),
  pick('Tarih türü',dateKind,['Randevu günü','Kayıt günü'],(v)=>dateKind=v==''?'Randevu günü':v,empty:'Randevu günü',width:140),
  calendar('Başlangıç',start,(v){start=v;page=0;}),calendar('Bitiş',end,(v){end=v;page=0;}),button('Filtrele',filter),TextButton(onPressed:(){reset();filter();},child:const Text('Sıfırla'))])
@@ -300,4 +310,5 @@ class _Desk extends State<SimpleDesk>{
  }));
  }
 }
+
 
