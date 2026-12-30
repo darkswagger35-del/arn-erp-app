@@ -84,7 +84,7 @@ class _ServiceExecutionScreenState
       if (!mounted) return;
       setState(() {
         _job = results[0] as TechnicianJob?;
-        _products = results[1] as List<Map<String, dynamic>>;
+        _products = (results[1] as List<Map<String, dynamic>>).where((e)=>!_nonStock(e['name'])).toList();
         _selectedServiceType = _technicianServiceType(ServiceRequestTypeX.fromValue(_job?.serviceType));
         _descriptionController.text = _job?.description ?? '';
         _workController.text = _job?.completionNote ?? '';
@@ -112,6 +112,10 @@ class _ServiceExecutionScreenState
           for (final item in plannedItems) {
             String? plannedId = item['product_id']?.toString();
             final plannedName = item['product_name']?.toString().trim() ?? '';
+            if (_nonStock(plannedName)) {
+              _serviceFeeController.text=(_serviceTotal+((item['line_total'] as num?)??0)).toString();
+              continue;
+            }
             if ((plannedId == null || plannedId.isEmpty) && plannedName.isNotEmpty) {
               for (final product in _products) {
                 final productName = product['name']?.toString().trim() ?? '';
@@ -156,7 +160,9 @@ class _ServiceExecutionScreenState
             }
           }
 
-          if (plannedId != null &&
+          if (_nonStock(plannedProductName)) {
+            _serviceFeeController.text=(_job?.price??0).toString();
+          } else if (plannedId != null &&
               plannedId.isNotEmpty &&
               (_job?.plannedQuantity ?? 0) > 0) {
             _quantities[plannedId] = _job!.plannedQuantity.toDouble();
@@ -205,6 +211,8 @@ class _ServiceExecutionScreenState
         return ServiceRequestType.other;
     }
   }
+
+  bool _nonStock(dynamic n)=>const ['servis','arıza','ariza'].contains(n.toString().trim().replaceAll('İ','i').toLowerCase());
 
   String _stockLabel(double value) {
     return value.toStringAsFixed(value % 1 == 0 ? 0 : 1);
@@ -1151,6 +1159,8 @@ class _ServiceExecutionScreenState
                   .map((product) => _selectedProductCard(product)),
             ],
             const SizedBox(height: 16),
+            TextFormField(controller:_serviceFeeController, keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Servis / işçilik bedeli (₺)')),
+            const SizedBox(height:12),
             TextFormField(
               controller: _extraFeeController,
               readOnly: !canChangePrice,
@@ -1179,6 +1189,8 @@ class _ServiceExecutionScreenState
                     }
                   : null,
             ),
+            if (_paymentMethod == 'transfer' && _appSettings.serviceRules['transfer_info'] is Map)
+              Padding(padding: const EdgeInsets.all(12), child:SelectableText("${_appSettings.serviceRules['transfer_info']['name']}\n${_appSettings.serviceRules['transfer_info']['iban']}",style:const TextStyle(fontWeight:FontWeight.bold,fontSize:16))),
             if (_paymentMethod == 'card') ...[
               const SizedBox(height: 12),
               LayoutBuilder(
@@ -1223,6 +1235,7 @@ class _ServiceExecutionScreenState
                 child: Column(
                   children: [
                     _AmountRow(label: 'Ürün Toplamı', amount: _productTotal),
+                    if (_serviceTotal>0) _AmountRow(label:'Servis bedeli',amount:_serviceTotal),
                     if (_extraTotal > 0)
                       _AmountRow(label: 'Ekstra Ücret', amount: _extraTotal),
                     const Divider(),

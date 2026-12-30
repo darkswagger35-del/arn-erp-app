@@ -545,11 +545,20 @@ class _MorningPreparationPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final required = <String, double>{};
+    bool physical(String name) => name.isNotEmpty && !(const ['servis','arıza','ariza'].contains(name.trim().replaceAll('İ','i').toLowerCase()));
     for (final job in jobs) {
-      final name = job.plannedProductName.trim();
-      if (name.isEmpty) continue;
-      final qty = job.plannedQuantity > 0 ? job.plannedQuantity : 1.0;
-      required[name] = (required[name] ?? 0) + qty;
+      if (job.plannedItems.isNotEmpty) {
+        for (final item in job.plannedItems) {
+          final name = item['product_name']?.toString().trim() ?? '';
+          if (!physical(name)) continue;
+          required[name] = (required[name] ?? 0.0) + ((item['quantity'] as num?)?.toDouble() ?? 1.0);
+        }
+      } else {
+        final name = job.plannedProductName.trim();
+        if (!physical(name)) continue;
+        final qty = job.plannedQuantity > 0 ? job.plannedQuantity : 1.0;
+        required[name] = (required[name] ?? 0) + qty;
+      }
     }
     final stock = <String, double>{};
     for (final product in vehicleProducts) {
@@ -591,7 +600,7 @@ class _MorningPreparationPanel extends StatelessWidget {
             Text('Gerekli ${qty(e.value)}  •  Araçta ${qty(have)}', style: TextStyle(fontWeight: FontWeight.w700, color: diff > 0 ? const Color(0xFFD97706) : const Color(0xFF169B55))),
           ]));
         }).toList(growable: false);
-        final stockRows = vehicleProducts
+        final stockRows = vehicleProducts.where((p) => physical(p['name']?.toString() ?? ''))
             .where((p) => ((p['stock_quantity'] as num?)?.toDouble() ?? 0) != 0)
             .take(10)
             .map((p) {
