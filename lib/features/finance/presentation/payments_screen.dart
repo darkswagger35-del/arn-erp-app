@@ -1,3 +1,4 @@
+import '../../../core/widgets/finance_metric_card.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -200,7 +201,7 @@ class _FinancePaymentsScreenState extends ConsumerState<FinancePaymentsScreen> {
                     physics: const NeverScrollableScrollPhysics(),
                     mainAxisSpacing: 12,
                     crossAxisSpacing: 12,
-                    childAspectRatio: columns == 1 ? 3.2 : 1.9,
+                    mainAxisExtent: 98,
                     children: [
                       _FinanceMetric(
                         title: 'Bugünkü Tahsilat',
@@ -636,56 +637,7 @@ class _FinanceMetric extends StatelessWidget {
   final Color color;
 
   @override
-  Widget build(BuildContext context) => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              CircleAvatar(
-                radius: 23,
-                backgroundColor: color.withOpacity(.12),
-                child: Icon(icon, color: color),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFF64748B),
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      value,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFF10243A),
-                        fontSize: 20,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    Text(
-                      detail,
-                      style: const TextStyle(
-                        color: Color(0xFF718096),
-                        fontSize: 11,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
+  Widget build(BuildContext context) => FinanceMetricCard(title:title,value:value,detail:detail,icon:icon,color:color);
 }
 
 class _PaymentsToolbar extends StatelessWidget {
@@ -1256,3 +1208,4 @@ class _FinanceError extends StatelessWidget {
         ),
       );
 }
+
