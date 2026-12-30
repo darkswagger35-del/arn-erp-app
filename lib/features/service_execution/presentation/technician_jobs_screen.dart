@@ -2036,7 +2036,14 @@ class _TechnicianJobsScreenState extends ConsumerState<TechnicianJobsScreen> {
     if (cleaned.isEmpty) return;
 
     final settings = await ref.read(companyAppSettingsProvider.future);
+    if (!mounted) return;
+    final name = ref.read(authControllerProvider).profile?.fullName.trim() ?? '';
+    if (name.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Tekniker adı yüklenemedi. Lütfen yeniden deneyin.')));
+      return;
+    }
     final message = settings.onMyWayTemplate
+        .replaceAll(RegExp(r'(?:\{\{|\(\()\s*(?:teknisyen|tekniker|technician)\s*(?:\}\}|\)\))', caseSensitive: false), name)
         .replaceAll('{{musteri}}', customerName)
         .replaceAll('{{müşteri}}', customerName);
     final opened = await launchUrl(

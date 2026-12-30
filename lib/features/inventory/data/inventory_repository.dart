@@ -40,15 +40,17 @@ class InventoryRepository {
         .from('warehouse_stocks')
         .select('product_id, quantity, products(name, unit)')
         .eq('warehouse_id', warehouseId)
-        .gt('quantity', 0)
+        .neq('quantity', 0)
         .order('quantity', ascending: false);
-    return List<Map<String, dynamic>>.from(rows).map(WarehouseStockItem.fromMap).toList(growable: false);
+    return List<Map<String, dynamic>>.from(rows).where((r)=>!_nonStock(r['products']?['name'])).map(WarehouseStockItem.fromMap).toList(growable: false);
   }
 
   Future<List<Map<String, dynamic>>> getProducts() async {
     final rows = await _client.from('products').select('id, name, unit').eq('is_active', true).order('name');
-    return List<Map<String, dynamic>>.from(rows);
+    return List<Map<String, dynamic>>.from(rows).where((r)=>!_nonStock(r['name'])).toList();
   }
+
+  bool _nonStock(dynamic name)=>const ['servis','arıza','ariza'].contains(name.toString().trim().replaceAll('İ','i').toLowerCase());
 
   Future<void> addStock({required String warehouseId, required String productId, required double quantity, String? notes}) async {
     final companyId = (await _client.rpc('current_company_id')).toString();

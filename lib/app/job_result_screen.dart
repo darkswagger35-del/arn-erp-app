@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -61,6 +62,12 @@ class _JobResultEditorState extends State<JobResultEditor>{
  DateTime date=_today();
  final note=TextEditingController(),collected=TextEditingController(text:'0');
  final items=<_Item>[];
+ final labor=TextEditingController(text:'0');
+ int installments=1;
+ bool get serviceOnly=>const ['fault','repair','service'].contains(type);
+ bool serviceLabel(dynamic name)=>const ['servis','arıza','ariza'].contains(name.toString().trim().replaceAll('İ','i').toLowerCase());
+ String get iban=>details?['transfer_info']?['iban']?.toString()??'';
+ String get payee=>details?['transfer_info']?['name']?.toString()??'';
  List<_Rec> _list(dynamic value)=>List<_Rec>.from((value as List?)??[]);
  _Rec get job=>_Rec.from(details?['job']??{});
  _Rec get result=>_Rec.from(details?['result']??{});
@@ -71,11 +78,11 @@ class _JobResultEditorState extends State<JobResultEditor>{
  num get remaining=>((locked?(num.tryParse(job['price']?.toString()??'')??0):total)-(locked?paid:0)).clamp(0,100000000);
  Map<String,String> get destinations=>{'technician':'Teknisyen kasası${technicians[tech]==null?'':' · ${technicians[tech]}'}',if(!technicianUser)'main':'Ana kasa',if(details?['role']=='secretary')'self':'Kendi personel kasam'};
 
- Map<String,String> get products=>{for(final e in _list(details?['products']))e['id'].toString():e['name'].toString()};
+ Map<String,String> get products=>{for(final e in _list(details?['products']))if(!serviceLabel(e['name']))e['id'].toString():e['name'].toString()};
  Map<String,String> get technicians=>{for(final e in _list(details?['technicians']))e['id'].toString():e['full_name'].toString()};
- num get total=>items.fold<num>(0,(sum,i)=>sum+(_number(i.qty.text)??0)*(_number(i.amount.text)??0));
+ num get total=>(_number(labor.text)??0)+items.fold<num>(0,(sum,i)=>sum+(_number(i.qty.text)??0)*(_number(i.amount.text)??0));
  @override void initState(){super.initState();load();}
- @override void dispose(){note.dispose();collected.dispose();for(final i in items){i.dispose();}super.dispose();}
+ @override void dispose(){labor.dispose();note.dispose();collected.dispose();for(final i in items){i.dispose();}super.dispose();}
  Future<void> load()async{
   setState((){loading=true;error='';});
   try{
@@ -91,11 +98,18 @@ class _JobResultEditorState extends State<JobResultEditor>{
    paymentDate=_today();payment='open_account';cashTarget='technician';collected.text='0';
    for(final i in items){i.dispose();} items.clear();
    final planned=_list(j['planned_items']);
+   num fee=0;
    for(final r in planned){
+    if(serviceLabel(r['product_name'])){
+     fee+=_number(r['line_total'].toString())??((_number(r['unit_price'].toString())??0)*(_number(r['quantity'].toString())??1));
+     continue;
+    }
     final id=r['product_id']?.toString()??'';
     if(products.containsKey(id)&&!items.any((i)=>i.id==id))items.add(_Item(id:id,quantity:(r['quantity']??1).toString(),price:(r['unit_price']??0).toString()));
    }
-   if(items.isEmpty){final id=j['planned_product_id']?.toString()??'';items.add(_Item(id:products.containsKey(id)?id:'',quantity:'1',price:(j['price']??0).toString()));}
+   if(items.isEmpty&&(serviceOnly||serviceLabel(j['planned_product_name'])))fee=_number(j['price'].toString())??fee;
+   labor.text=fee.toString();
+   if(items.isEmpty&&!serviceOnly&&!serviceLabel(j['planned_product_name'])){final id=j['planned_product_id']?.toString()??'';items.add(_Item(id:products.containsKey(id)?id:'',quantity:'1',price:(j['price']??0).toString()));}
   }catch(e){error='İş bilgileri yüklenemedi.';}
   finally{if(mounted)setState(()=>loading=false);}
  }
@@ -113,14 +127,15 @@ class _JobResultEditorState extends State<JobResultEditor>{
   String? issue;
   if(status=='completed'){
    if(tech.isEmpty)issue='İşi yapan teknisyeni seçin.';
-   else if(items.isEmpty||items.any((i)=>i.id.isEmpty||(_number(i.qty.text)??0)<=0||_number(i.amount.text)==null||_number(i.amount.text)! < 0)||items.map((i)=>i.id).toSet().length!=items.length)issue='Her ürün için geçerli adet ve fiyat girin; aynı ürünü tek satırda yazın.';
-   else if(amount==null||!amount.isFinite||amount<0||amount>total||(payment!='open_account'&&amount<=0)||(payment=='open_account'&&amount>0))issue='Ödeme şekli ve tahsilat tutarını kontrol edin.';
+   else if((_number(labor.text)??-1)<0||!(_number(labor.text)?.isFinite??false))issue='Servis bedelini kontrol edin.';
+   else if((items.isEmpty&&!serviceOnly)||items.any((i)=>i.id.isEmpty||(_number(i.qty.text)??0)<=0||_number(i.amount.text)==null||_number(i.amount.text)! < 0)||items.map((i)=>i.id).toSet().length!=items.length)issue='Her ürün için geçerli adet ve fiyat girin; aynı ürünü tek satırda yazın.';
+   else if(amount==null||!amount.isFinite||amount<0||amount>total||(payment!='open_account'&&amount<=0&&!(serviceOnly&&payment=='cash'))||(payment=='open_account'&&amount>0))issue='Ödeme şekli ve tahsilat tutarını kontrol edin.';
    else if(amount>0&&paymentDate.isBefore(date))issue='Tahsilat tarihi işlem tarihinden önce olamaz.';
   }else if(status!='pending'&&note.text.trim().isEmpty){issue='Nedeni yazın.';}
   if(issue!=null){setState(()=>error=issue!);return;}
   setState((){saving=true;error='';});
   try{
-   await db.rpc('motus_save_job_result',params:{'p':{'id':widget.jobId,'expected':job['updated_at'],'status':status,'type':type,'tech':tech,'date':_date(date),'note':note.text.trim(),'collected':status=='completed'?amount:0,'payment':payment,'payment_date':_date(paymentDate),'cash_target':cashTarget,'items':status=='completed'?items.map((i)=>{'product_id':i.id,'quantity':_number(i.qty.text),'unit_price':_number(i.amount.text)}).toList():[]}});
+   await db.rpc('motus_save_job_result',params:{'p':{'id':widget.jobId,'expected':job['updated_at'],'status':status,'type':type,'tech':tech,'date':_date(date),'note':note.text.trim(),'collected':status=='completed'?amount:0,'payment':payment,'labor':_number(labor.text),'installments':installments,'payment_date':_date(paymentDate),'cash_target':cashTarget,'items':status=='completed'?items.map((i)=>{'product_id':i.id,'quantity':_number(i.qty.text),'unit_price':_number(i.amount.text)}).toList():[]}});
    if(mounted)widget.onSaved(status);
   }catch(e){if(mounted)setState(()=>error=e is PostgrestException?e.message:'Sonuç kaydedilemedi; tekrar denemeden önce güncel kaydı kontrol edin.');}
   finally{if(mounted)setState(()=>saving=false);}
@@ -137,7 +152,7 @@ class _JobResultEditorState extends State<JobResultEditor>{
   if(amount==null||!amount.isFinite||amount<=0||amount>remaining||payment=='open_account'){setState(()=>error='Ödeme şekli ve kalan tahsilat tutarını kontrol edin.');return;}
   setState((){saving=true;error='';});
   try{
-   await db.rpc('motus_add_job_payment',params:{'p':{'id':widget.jobId,'expected':paid,'amount':amount,'method':payment,'cash_target':cashTarget,'date':_date(paymentDate)}});
+   await db.rpc('motus_add_job_payment',params:{'p':{'id':widget.jobId,'expected':paid,'amount':amount,'method':payment,'installments':installments,'cash_target':cashTarget,'date':_date(paymentDate)}});
    if(mounted)widget.onSaved('completed');
   }catch(e){if(mounted)setState(()=>error=e is PostgrestException?e.message:'Tahsilat doğrulanamadı. Tekrar denemeden önce iş sonucunu yeniden açın.');}
   finally{if(mounted)setState(()=>saving=false);}
@@ -151,9 +166,16 @@ class _JobResultEditorState extends State<JobResultEditor>{
     SizedBox(width:175,child:textField('Tahsil edilen TL',collected,numeric:true,changed:()=>setState((){}))),
     OutlinedButton(onPressed:saving?null:()=>setState(()=>collected.text=remaining.toStringAsFixed(2)),child:const Text('Kalanın tamamı')),
     OutlinedButton.icon(onPressed:saving?null:choosePaymentDate,icon:const Icon(Icons.calendar_month),label:Text('Tahsilat: ${DateFormat('dd.MM.yyyy').format(paymentDate)}')),
+    if(payment=='card')SizedBox(width:200,child:choice('Taksit',installments.toString(),{for(final n in [1,2,3,4,5,6,9,12])n.toString():n==1?'Tek çekim':'$n taksit'},saving?null:(v)=>setState(()=>installments=int.parse(v)))),
     if(payment=='cash')SizedBox(width:300,child:choice('Para hangi kasada?',cashTarget,destinations,saving?null:(v)=>setState(()=>cashTarget=v))),
    ]
   ]),
+  if(payment=='transfer'&&iban.isNotEmpty)Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+   Text(payee,style:const TextStyle(fontWeight:FontWeight.w800,fontSize:17)),
+   SelectableText(iban,style:const TextStyle(fontWeight:FontWeight.w700,fontSize:16)),
+   TextButton.icon(icon:const Icon(Icons.copy),label:const Text('IBAN kopyala'),onPressed:()async{await Clipboard.setData(ClipboardData(text:iban.replaceAll(' ','')));if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('IBAN kopyalandı')));})
+  ]))),
+  if(payment=='cash'&&serviceOnly&&!locked&&(_number(collected.text)??0)==0)Text(total==0?'Ücretsiz servis · Kasa hareketi oluşmaz.':'Tahsilat yok · Kalan tutar açık hesapta kalır.'),
   if(payment!='open_account')Padding(padding:const EdgeInsets.only(top:8),child:Text('Kalan: ${_money((remaining-(_number(collected.text)??0)).clamp(0,100000000))}',style:const TextStyle(fontWeight:FontWeight.w700))),
   if(payment=='open_account')const Padding(padding:EdgeInsets.only(top:8),child:Text('Tahsilat girilmezse tutar açık hesapta kalır.')),
   if(payment=='card')const Padding(padding:EdgeInsets.only(top:8),child:Text('Kart ödemesi nakit kasaya eklenmez. Komisyon bu formda girilmez.')),
@@ -175,6 +197,7 @@ class _JobResultEditorState extends State<JobResultEditor>{
    const SizedBox(height:16),
    if(locked)...[
     const Text('Kaydedilen sonuç',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold)),
+    if((_number(details?['labor'].toString()??'')??0)>0)Text('Servis bedeli · ${_money(_number(details!['labor'].toString())!)}'),
     for(final i in _list(details!['items']))Padding(padding:const EdgeInsets.symmetric(vertical:6),child:Text('${i['product_name']} × ${i['quantity']}  ·  ${_money(num.tryParse(i['line_total'].toString())??0)}')),
     Text('Toplam: ${_money(num.tryParse(job['price'].toString())??0)}',style:const TextStyle(fontWeight:FontWeight.bold)),
     Text('Teknisyen: ${job['assigned_technician_name_snapshot']??technicians[tech]??'—'}'),
@@ -182,7 +205,7 @@ class _JobResultEditorState extends State<JobResultEditor>{
     if(visibleNote(result['note']??job['completion_note']).isNotEmpty)Text(visibleNote(result['note']??job['completion_note'])),
     const SizedBox(height:12),
     Text('Tahsil edilen: ${_money(paid)}  ·  Kalan: ${_money(remaining)}',style:const TextStyle(fontSize:16,fontWeight:FontWeight.w800)),
-    for(final pay in _list(details!['payment_rows']))Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Text('${_money(num.tryParse(pay['amount'].toString())??0)} · ${{'cash':'Nakit','card':'Kart','transfer':'Havale'}[pay['method']]??pay['method']} · ${pay['cash_destination']=='main'?'Ana kasa':pay['holder']??pay['recorder']??'—'}')),
+    for(final pay in _list(details!['payment_rows']))Padding(padding:const EdgeInsets.symmetric(vertical:4),child:Text('${_money(num.tryParse(pay['amount'].toString())??0)} · ${{'cash':'Nakit','card':'Kart','transfer':'Havale'}[pay['method']]??pay['method']}${pay['method']=='card'?' · ${(pay['installments']??1)==1?'Tek çekim':"${pay['installments']} taksit"}':''} · ${pay['cash_destination']=='main'?'Ana kasa':pay['holder']??pay['recorder']??'—'}')),
     if(remaining>0)...[const SizedBox(height:10),paymentFields(),if(error.isNotEmpty)Text(error,style:TextStyle(color:Theme.of(context).colorScheme.error)),const SizedBox(height:10),FilledButton(onPressed:saving||payment=='open_account'?null:savePayment,child:Text(saving?'Kaydediliyor…':'Tahsilatı kaydet'))],
     const SizedBox(height:8),const Text('İş sonucu sabittir; kalan tahsilat ayrıca kaydedilebilir.'),
    ]else...[
@@ -190,15 +213,17 @@ class _JobResultEditorState extends State<JobResultEditor>{
     const SizedBox(height:12),
     if(status=='completed')...[
      Wrap(spacing:10,runSpacing:10,children:[SizedBox(width:230,child:choice('Yapılan işlem',type,_types,saving?null:(v)=>setState(()=>type=v))),SizedBox(width:230,child:choice('İşi yapan teknisyen',tech,technicians,saving?null:(v)=>setState(()=>tech=v))),OutlinedButton.icon(onPressed:saving?null:chooseDate,icon:const Icon(Icons.calendar_month),label:Text('İşlem: ${DateFormat('dd.MM.yyyy').format(date)}'))]),
+     const SizedBox(height:14),
+     textField('Servis / işçilik bedeli (₺)',labor,numeric:true,changed:()=>setState((){})),
      const SizedBox(height:16),const Text('Gerçekte yapılan / satılan ürünler',style:TextStyle(fontSize:16,fontWeight:FontWeight.w800)),const SizedBox(height:8),
      for(final i in items)Padding(key:ObjectKey(i),padding:const EdgeInsets.only(bottom:8),child:Wrap(spacing:8,runSpacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[
       SizedBox(width:220,child:choice('Ürün',i.id,products,saving?null:(v)=>setState(()=>i.id=v))),
       SizedBox(width:85,child:textField('Adet',i.qty,numeric:true,changed:()=>setState((){}))),
       SizedBox(width:130,child:textField('Birim fiyat TL',i.amount,numeric:true,changed:()=>setState((){}))),
       Text(_money((_number(i.qty.text)??0)*(_number(i.amount.text)??0)),style:const TextStyle(fontWeight:FontWeight.w700)),
-      IconButton(onPressed:saving||items.length==1?null:()=>setState((){items.remove(i);i.dispose();}),icon:const Icon(Icons.delete_outline),tooltip:'Ürünü kaldır')
+      IconButton(onPressed:saving||(!serviceOnly&&items.length==1)?null:()=>setState((){items.remove(i);i.dispose();}),icon:const Icon(Icons.delete_outline),tooltip:'Ürünü kaldır')
      ])),
-     Align(alignment:Alignment.centerLeft,child:TextButton.icon(onPressed:saving||items.length>=30?null:()=>setState(()=>items.add(_Item())),icon:const Icon(Icons.add),label:const Text('Ek ürün ekle'))),
+     Align(alignment:Alignment.centerLeft,child:TextButton.icon(onPressed:saving||items.length>=30?null:()=>setState(()=>items.add(_Item())),icon:const Icon(Icons.add),label:const Text('Ürün ekle'))),
      Align(alignment:Alignment.centerRight,child:Text('Toplam: ${_money(total)}',style:const TextStyle(fontSize:22,fontWeight:FontWeight.w900,color:Color(0xff087951)))),
      const SizedBox(height:12),paymentFields(),
     ],
