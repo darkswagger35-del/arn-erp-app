@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -17,7 +16,6 @@ import '../../../core/platform/platform_info.dart';
 import '../../../core/platform/yandex_webview.dart';
 import '../../../core/auth/auth_provider.dart';
 import '../../../core/widgets/management_shell.dart';
-import '../../location_tracking/data/technician_location_tracking_controller.dart';
 import '../../settings/data/company_app_settings.dart';
 import '../data/service_execution_providers.dart';
 import '../data/service_execution_repository.dart';
@@ -38,10 +36,7 @@ class _TechnicianJobsScreenState extends ConsumerState<TechnicianJobsScreen> {
   final WebviewController _mapController = WebviewController();
   bool _mapReady = false;
   String? _lastMapUrl;
-  Position? _currentPosition;
   String? _startPointLabel;
-  double? _startPointLatitude;
-  double? _startPointLongitude;
   List<String> _localRouteOrderIds = const <String>[];
   bool _routeBuilt = false;
   bool _optimizing = false;
@@ -68,9 +63,9 @@ class _TechnicianJobsScreenState extends ConsumerState<TechnicianJobsScreen> {
     'Diğer',
   ];
 
-  // V57: 1921 Sok. yalnız yönetici dağıtım ekranının sabit merkezidir.
-  // Tekniker rotası telefonda her "Rotayı Oluştur" basışında cihazın güncel
-  // GPS konumundan başlar. Windows'taki Yandex manuel başlangıç akışı korunur.
+  // V91: MOTUS teknikerin cihaz konumunu istemez, okumaz veya kaydetmez.
+  // Rota yalnız müşteri adreslerinden hazırlanır. Mobilde başlangıç seçimini
+  // gerekiyorsa Yandex kendi uygulaması içinde yönetir.
 
   // Mobil tarayıcıda Yandex Maps uygulamasına rota noktalarını koordinatla
   // gönderiyoruz. Adres metni yine tek doğruluk kaynağıdır; koordinat yalnızca
@@ -84,13 +79,6 @@ class _TechnicianJobsScreenState extends ConsumerState<TechnicianJobsScreen> {
     super.initState();
     _future = _load();
     _initMap();
-    if (ref.read(authControllerProvider).role == AppRole.technician) {
-      unawaited(
-        ref
-            .read(technicianLocationTrackingControllerProvider.notifier)
-            .ensureActive(),
-      );
-    }
   }
 
   @override
@@ -1149,11 +1137,9 @@ class _TechnicianJobsScreenState extends ConsumerState<TechnicianJobsScreen> {
   Future<void> _buildRouteWithNativeYandex(List<TechnicianJob> jobs) async {
     if (jobs.isEmpty || _optimizing) return;
 
-    // Web tekniker ekranında (telefon/PWA veya masaüstü tarayıcı) MOTUS
-    // cihazın/tarayıcının güncel konumunu alır, işleri kendi içinde sıralar,
-    // route_order'ı kaydeder ve aynı sırayı Yandex'e gönderir.
-    // Yönetici dağıtım ekranının 1921 başlangıcı bu akıştan tamamen bağımsızdır.
-    if (isWebPlatform) {
+    // Web/PWA ve mobilde MOTUS cihaz konumu okumadan yalnız müşteri
+    // adreslerinden rota sırası üretir. Yönetici dağıtım ekranı bağımsızdır.
+    if (isWebPlatform || _isMobileYandex) {
       await _optimizeAndLaunchMobileYandex(jobs);
       return;
     }
@@ -1603,7 +1589,15 @@ class _TechnicianJobsScreenState extends ConsumerState<TechnicianJobsScreen> {
     ({double lat, double lon}) a,
     ({double lat, double lon}) b,
   ) {
-    return Geolocator.distanceBetween(a.lat, a.lon, b.lat, b.lon);
+    const earthRadiusMeters = 6371000.0;
+    final lat1 = a.lat * math.pi / 180.0;
+    final lat2 = b.lat * math.pi / 180.0;
+    final dLat = (b.lat - a.lat) * math.pi / 180.0;
+    final dLon = (b.lon - a.lon) * math.pi / 180.0;
+    final h = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(lat1) * math.cos(lat2) *
+            math.sin(dLon / 2) * math.sin(dLon / 2);
+    return earthRadiusMeters * 2 * math.atan2(math.sqrt(h), math.sqrt(1 - h));
   }
 
   List<int> _nearestNeighborOrder(
@@ -1679,22 +1673,9 @@ class _TechnicianJobsScreenState extends ConsumerState<TechnicianJobsScreen> {
     });
 
     try {
-      // V57: tekniker rotası sabit 1921 Sok. yerine teknikerin butona
-      // bastığı andaki gerçek GPS konumundan başlar. Konum alınamazsa başka
-      // bir başlangıç tahmin edilmez ve rota oluşturulmaz.
-      final position = await _readCurrentPosition();
-      if (position == null) return;
-
-      final start = (lat: position.latitude, lon: position.longitude);
-      if (mounted) {
-        setState(() {
-          _currentPosition = position;
-          _startPointLabel = 'Mevcut Konum';
-          _startPointLatitude = position.latitude;
-          _startPointLongitude = position.longitude;
-        });
-      }
-
+      // V91: MOTUS teknikerin konumuna erişmez. Rota müşteri adresleri
+      // arasındaki mesafeye göre düzenlenir; ilk planlı/doğrulanan müşteri
+      // başlangıç referansıdır.
       final resolvedJobs = <TechnicianJob>[];
       final resolvedPoints = <({double lat, double lon})>[];
       final unresolvedJobs = <TechnicianJob>[];
@@ -1724,6 +1705,7 @@ class _TechnicianJobsScreenState extends ConsumerState<TechnicianJobsScreen> {
         return;
       }
 
+      final start = resolvedPoints.first;
       final order = _nearestNeighborOrder(start, resolvedPoints);
       _twoOptOpenRoute(start, resolvedPoints, order);
 
@@ -1761,22 +1743,28 @@ class _TechnicianJobsScreenState extends ConsumerState<TechnicianJobsScreen> {
         return;
       }
 
-      // Yandex uygulamasına da başlangıç olarak "mevcut konum" verilir.
-      // Müşteriler MOTUS'un az önce kaydettiği sırayla gönderilir.
-      // Android/iOS'ta custom yandexmaps:// rtext deep-link'i boş
-      // "mevcut konum" başlangıcını güvenilir biçimde kabul etmiyor ve
-      // yalnız haritayı açabiliyor. Web/PWA'da çalışan kanıtlanmış HTTPS
-      // route formatını native mobilde de aynen kullanıyoruz ve başlangıcı
-      // boş bırakmak yerine gerçek GPS koordinatını açıkça gönderiyoruz.
-      final webPoints = <String>[
-        '${position.latitude},${position.longitude}',
-        ...orderedResolvedPoints.map((p) => '${p.lat},${p.lon}'),
-      ];
-      await launchUrl(
-        Uri.parse(_nativeRoutePlannerUrl(rtext: webPoints.join('~'))),
-        mode: LaunchMode.externalApplication,
-        webOnlyWindowName: isWebPlatform ? '_blank' : null,
-      );
+      // MOTUS herhangi bir cihaz konumu eklemez. Native Yandex varsa
+      // başlangıcı Yandex'in kendi uygulaması yönetebilir; webde rota yalnız
+      // müşteri duraklarından açılır.
+      var opened = false;
+      if (_isMobileYandex) {
+        opened = await _openYandexNativeUri(
+          _nativeYandexAppRouteUri(
+            orderedResolvedPoints,
+            currentLocationAsStart: true,
+          ),
+        );
+      }
+      if (!opened) {
+        final webPoints = orderedResolvedPoints
+            .map((p) => '${p.lat},${p.lon}')
+            .toList(growable: false);
+        await launchUrl(
+          Uri.parse(_nativeRoutePlannerUrl(rtext: webPoints.join('~'))),
+          mode: LaunchMode.externalApplication,
+          webOnlyWindowName: isWebPlatform ? '_blank' : null,
+        );
+      }
 
       if (mounted) {
         final suffix = unresolvedJobs.isEmpty
@@ -1786,7 +1774,7 @@ class _TechnicianJobsScreenState extends ConsumerState<TechnicianJobsScreen> {
           SnackBar(
             duration: const Duration(seconds: 8),
             content: Text(
-              '${orderedResolvedJobs.length} iş mevcut konumunuza göre MOTUS tarafından sıralandı.$suffix',
+              '${orderedResolvedJobs.length} iş müşteri adreslerine göre MOTUS tarafından sıralandı.$suffix',
             ),
           ),
         );
@@ -1876,7 +1864,7 @@ class _TechnicianJobsScreenState extends ConsumerState<TechnicianJobsScreen> {
     if (jobs.isEmpty) return;
 
     // Yalnız native Windows uygulaması V39'daki Yandex WebView akışında kalır.
-    // Web/PWA tekniker ekranı her cihazda mevcut konumu başlangıç kabul eder.
+    // Web/PWA rotasının başlangıç noktası navigasyon uygulamasında seçilir.
     if (!isWebPlatform && !_isMobileYandex) {
       final textPoints = _externalRoutePoints(jobs);
       if (textPoints.length < 2) {
@@ -1913,18 +1901,9 @@ class _TechnicianJobsScreenState extends ConsumerState<TechnicianJobsScreen> {
     }
 
     try {
-      // Teknikerin toplu harita rotası da sabit merkezden değil, o anki GPS
-      // konumundan başlar. Sıralama daha önce Rotayı Oluştur ile kaydedildiyse
-      // jobs zaten route_order sırasındadır.
-      final position = await _readCurrentPosition();
-      if (position == null) return;
-
       final routePoints = <({double lat, double lon})>[];
       final unresolved = <TechnicianJob>[];
 
-      // jobs ekrandaki route_order sırasındadır. Rotayı Oluştur kullanıldıysa
-      // bu sıra MOTUS'un kendi nearest-neighbor + 2-opt optimizasyonundan gelir.
-      // Haritayı Aç aynı kayıtlı sırayı Yandex'e tekrar gönderir.
       for (final job in jobs) {
         final point = await _resolveYandexJobPoint(job);
         if (point == null) {
@@ -1934,61 +1913,59 @@ class _TechnicianJobsScreenState extends ConsumerState<TechnicianJobsScreen> {
         routePoints.add((lat: point.lat, lon: point.lon));
       }
 
-      if (unresolved.isNotEmpty) {
-        if (mounted) {
-          setState(() {
-            _invalidAddressJobIds = unresolved.map((job) => job.id).toSet();
-          });
-        }
+      if (unresolved.isNotEmpty && mounted) {
+        setState(() {
+          _invalidAddressJobIds = unresolved.map((job) => job.id).toSet();
+        });
+      }
 
-        // Yanlış/eksik adresi Yandex'e tahmin ettirmiyoruz. Doğrulanan
-        // müşteriler mevcut MOTUS sırasıyla açılır; sorunlu kayıtlar listede
-        // kırmızı kalır ve tekniker adresi düzelttikten sonra tekrar deneyebilir.
-        if (routePoints.isNotEmpty) {
-          final partialWebPoints = <String>[
-            '${position.latitude},${position.longitude}',
-            ...routePoints.map((p) => '${p.lat},${p.lon}'),
-          ];
-          await launchUrl(
-            Uri.parse(_nativeRoutePlannerUrl(rtext: partialWebPoints.join('~'))),
-            mode: LaunchMode.externalApplication,
-            webOnlyWindowName: isWebPlatform ? '_blank' : null,
-          );
-        }
-
+      if (routePoints.isEmpty) {
         if (mounted) {
-          final names = unresolved.map((job) => job.customerName).join(', ');
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              duration: const Duration(seconds: 8),
-              content: Text(
-                'Adresi kesin bulunamadığı için Yandex rotasına eklenmeyen: $names',
-              ),
-            ),
+            const SnackBar(content: Text('Yandex için doğrulanabilen müşteri adresi bulunamadı.')),
           );
         }
         return;
       }
 
-      final webPoints = <String>[
-        '${position.latitude},${position.longitude}',
-        ...routePoints.map((p) => '${p.lat},${p.lon}'),
-      ];
-      await launchUrl(
-        Uri.parse(_nativeRoutePlannerUrl(rtext: webPoints.join('~'))),
-        mode: LaunchMode.externalApplication,
-        webOnlyWindowName: isWebPlatform ? '_blank' : null,
-      );
+      var opened = false;
+      if (_isMobileYandex) {
+        opened = await _openYandexNativeUri(
+          _nativeYandexAppRouteUri(
+            routePoints,
+            currentLocationAsStart: true,
+          ),
+        );
+      }
+      if (!opened) {
+        final webPoints = routePoints
+            .map((p) => '${p.lat},${p.lon}')
+            .toList(growable: false);
+        await launchUrl(
+          Uri.parse(_nativeRoutePlannerUrl(rtext: webPoints.join('~'))),
+          mode: LaunchMode.externalApplication,
+          webOnlyWindowName: isWebPlatform ? '_blank' : null,
+        );
+      }
+
+      if (unresolved.isNotEmpty && mounted) {
+        final names = unresolved.map((job) => job.customerName).join(', ');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 8),
+            content: Text('Adresi kesin bulunamadığı için rotaya eklenmeyen: $names'),
+          ),
+        );
+      }
     } catch (error) {
-      // Tekniker tarafında artık 1921 veya başka bir sabit başlangıca geri
-      // düşmüyoruz. Konum/geocoder geçici olarak çalışmazsa yanlış rota açmak
-      // yerine teknikerin tekrar denemesini istiyoruz.
+      // Adres/geocoder geçici olarak çalışmazsa yanlış rota açmak yerine
+      // teknikerin tekrar denemesini istiyoruz.
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             duration: const Duration(seconds: 6),
             content: Text(
-              'Yandex hazır rota servisi kullanılamadı. Konumunuzu kontrol edip tekrar deneyin. $error',
+              'Yandex hazır rota servisi kullanılamadı. Adresleri kontrol edip tekrar deneyin. $error',
             ),
           ),
         );
@@ -2124,145 +2101,6 @@ class _TechnicianJobsScreenState extends ConsumerState<TechnicianJobsScreen> {
       return (start: minute, end: minute + 20);
     }
     return (start: null, end: null);
-  }
-
-  Future<Position?> _readCurrentPosition() async {
-    try {
-      final enabled = await Geolocator.isLocationServiceEnabled();
-      if (!enabled) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Konum servisini açıp tekrar deneyin.')),
-          );
-        }
-        return null;
-      }
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Rota optimizasyonu için konum izni gerekli.')),
-          );
-        }
-        return null;
-      }
-      final position = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 15),
-        ),
-      );
-      if (ref.read(authControllerProvider).role == AppRole.technician) {
-        unawaited(
-          ref
-              .read(technicianLocationTrackingControllerProvider.notifier)
-              .enable(initialPosition: position),
-        );
-      }
-      return position;
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Konum alınamadı: $error')),
-        );
-      }
-      return null;
-    }
-  }
-
-  Future<void> _useCurrentLocation(List<TechnicianJob> jobs) async {
-    final position = await _readCurrentPosition();
-    if (position == null || !mounted) return;
-    setState(() {
-      _currentPosition = position;
-      _startPointLabel = 'Mevcut Konum';
-      _startPointLatitude = position.latitude;
-      _startPointLongitude = position.longitude;
-      _lastMapUrl = null;
-      _routeBuilt = false;
-    });
-    await _syncMap(jobs);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Başlangıç noktası mevcut konumunuz olarak ayarlandı.')),
-    );
-  }
-
-  ({double lat, double lon}) _cityCenter(String city) {
-    final key = _foldAddressText(city);
-    if (key.contains('aydin')) return (lat: 37.8444, lon: 27.8458);
-    if (key.contains('manisa')) return (lat: 38.6191, lon: 27.4289);
-    if (key.contains('antalya')) return (lat: 36.8969, lon: 30.7133);
-    if (key.contains('ankara')) return (lat: 39.9334, lon: 32.8597);
-    return (lat: 38.4237, lon: 27.1428);
-  }
-
-  Future<({double lat, double lon})?> _showMapPointPicker({
-    required String title,
-    required double initialLat,
-    required double initialLon,
-    String subtitle = 'Haritada istediğiniz noktaya tıklayın.',
-  }) async {
-    if (!isWindowsDesktop) return null;
-    return showDialog<({double lat, double lon})>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => _MapPointPickerDialog(
-        title: title,
-        subtitle: subtitle,
-        initialLat: initialLat,
-        initialLon: initialLon,
-      ),
-    );
-  }
-
-  Future<void> _chooseStartPoint(List<TechnicianJob> jobs) async {
-    if (!isWindowsDesktop) {
-      await _useCurrentLocation(jobs);
-      return;
-    }
-
-    var initial = jobs.isNotEmpty ? _cityCenter(jobs.first.city) : _cityCenter('İzmir');
-    if (_startPointLatitude != null && _startPointLongitude != null) {
-      initial = (lat: _startPointLatitude!, lon: _startPointLongitude!);
-    } else {
-      final position = await _readCurrentPosition();
-      if (position != null) {
-        initial = (lat: position.latitude, lon: position.longitude);
-      }
-    }
-
-    if (!mounted) return;
-    final picked = await _showMapPointPicker(
-      title: 'Başlangıç Noktasını Haritadan Seç',
-      subtitle: 'Teknikerin rotaya başlayacağı noktaya haritada bir kez tıklayın.',
-      initialLat: initial.lat,
-      initialLon: initial.lon,
-    );
-    if (picked == null || !mounted) return;
-
-    setState(() {
-      _currentPosition = null;
-      _startPointLabel = 'Haritadan Seçildi';
-      _startPointLatitude = picked.lat;
-      _startPointLongitude = picked.lon;
-      _lastMapUrl = null;
-      _routeBuilt = false;
-    });
-    await _syncMap(jobs);
-  }
-
-  double _pointDistanceMeters(
-    double lat,
-    double lon,
-    ({double lat, double lon})? point,
-  ) {
-    if (point == null) return double.infinity;
-    return Geolocator.distanceBetween(lat, lon, point.lat, point.lon);
   }
 
   Future<void> _optimizeRoute(List<TechnicianJob> jobs) async {
@@ -2747,27 +2585,17 @@ class _TechnicianJobsScreenState extends ConsumerState<TechnicianJobsScreen> {
             label: Text(DateFormat('dd.MM.yyyy').format(_selectedDate)),
           ),
           IconButton(tooltip: 'Sonraki gün', onPressed: () => _moveDay(1), icon: const Icon(Icons.chevron_right_rounded)),
-          OutlinedButton.icon(
-            onPressed: _optimizing
-                ? null
-                : isWindowsDesktop
-                    ? () => _openNativeYandexStartPlanner()
-                    : () async {
-                        final data = await _future;
-                        await _useCurrentLocation(data.active);
-                      },
-            icon: const Icon(Icons.my_location_rounded),
-            label: Text(
-              isWindowsDesktop
-                  ? (_yandexStartText == null
-                      ? 'Başlangıcı Yandex’ten Seç'
-                      : 'Başlangıç: ${_yandexStartText!}')
-                  : (_startPointLabel == null
-                      ? 'Başlangıç: Mevcut Konum'
-                      : 'Başlangıç: $_startPointLabel'),
-              overflow: TextOverflow.ellipsis,
+          if (isWindowsDesktop)
+            OutlinedButton.icon(
+              onPressed: _optimizing ? null : () => _openNativeYandexStartPlanner(),
+              icon: const Icon(Icons.add_location_alt_outlined),
+              label: Text(
+                _yandexStartText == null
+                    ? 'Başlangıcı Yandex’ten Seç'
+                    : 'Başlangıç: ${_yandexStartText!}',
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
-          ),
           FilledButton.icon(
             onPressed: _optimizing
                 ? null
@@ -3501,7 +3329,7 @@ class _TechnicianJobsScreenState extends ConsumerState<TechnicianJobsScreen> {
                           ),
                           const SizedBox(height: 6),
                           const Text(
-                            'Başlangıç: teknikerin mevcut konumu • Aşağıdaki müşteriler MOTUS sırasıyla Yandex’e gönderilir.',
+                            'Başlangıç: Yandex içinde seçilir • Müşteri adresleri MOTUS sırasıyla Yandex’e gönderilir.',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               color: Color(0xFF65778A),
